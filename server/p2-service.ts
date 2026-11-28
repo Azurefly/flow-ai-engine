@@ -4,6 +4,8 @@ import { prepareExternalWrite, readVersionedAsset, connectorVersionList, guardCo
 import { withDataflowConnectorDeadline } from "./dataflow-connector-deadline";
 import { dataflowSchemaFields } from "../shared/dataflow-input-fields";
 import { sortDataflowRows } from "./dataflow-sort-rows";
+import { dataflowFilter } from "../shared/dataflow-filter";
+import { compileDerivedValue } from "../shared/dataflow-derive";
 import { dataflowRunSnapshot } from "../shared/dataflow-run-view";
 import { decodeWorkbenchPageCursor, encodeWorkbenchPageCursor } from "./workbench-pagination";
 import { dataAssetReadiness, dataSourceReadiness } from "../shared/data-source-capabilities";
@@ -1020,28 +1022,22 @@ export async function updateDataUdf(
   }
 ) {
   await requireProjectAccess(user, input.projectId, "edit");
-  const [rows] = await db().query<mysql.RowDataPacket[]>(
-    "SELECT * FROM data_udf WHERE id=? AND projectId=? LIMIT 1",
-    [input.udfId, input.projectId]
+  const updates: string[] = ["updatedAt=NOW()"];
+  const values: unknown[] = [];
+  const patch = (column: string, value: unknown) => {
+    updates.push(column + "=?");
+    values.push(value);
+  };
+  if (input.name?.trim()) patch("name", input.name.trim());
+  if (input.description !== undefined) patch("description", input.description?.trim() || null);
+  if (input.params !== undefined) patch("paramsJson", JSON.stringify(input.params));
+  if (input.returnType !== undefined) patch("returnType", input.returnType?.trim() || null);
+  if (input.status !== undefined) patch("status", input.status);
+  const [result] = await db().query<mysql.ResultSetHeader>(
+    "UPDATE data_udf SET " + updates.join(",") + " WHERE id=? AND projectId=?",
+    [...values, input.udfId, input.projectId]
   );
-  if (!rows[0]) throw new Error("UDF 不存在或不属于当前项目。 ");
-  const current = rows[0];
-  await db().query(
-    "UPDATE data_udf SET name=?,description=?,paramsJson=?,returnType=?,status=?,updatedAt=NOW() WHERE id=? AND projectId=?",
-    [
-      input.name?.trim() || current.name,
-      input.description === undefined
-        ? current.description
-        : input.description?.trim() || null,
-      JSON.stringify(input.params ?? parseJson(current.paramsJson, [])),
-      input.returnType === undefined
-        ? current.returnType
-        : input.returnType?.trim() || null,
-      input.status ?? current.status,
-      input.udfId,
-      input.projectId,
-    ]
-  );
+  if (!result.affectedRows) throw new Error("UDF 不存在或不属于当前项目。");
   return true;
 }
 
@@ -1504,24 +1500,8 @@ async function runDataflowDefinition(
         output = { ...asset, assetId, execution: "connector_read" };
       } else if (String(node.type) === "filter") {
         const rows = rowsFromInput(inputs);
-        const field = String(config.filterField ?? "").trim();
-        const expected = config.filterValue;
-        const operator = String(config.operator ?? "equals");
         output = {
-          rows: rows.filter(row => {
-            const actual = row[field];
-            if (operator === "exists")
-              return actual !== undefined && actual !== null;
-            if (operator === "notEquals")
-              return String(actual) !== String(expected);
-            if (operator === "contains")
-              return String(actual ?? "").includes(String(expected ?? ""));
-            if (operator === "greaterThan")
-              return Number(actual) > Number(expected);
-            if (operator === "lessThan")
-              return Number(actual) < Number(expected);
-            return String(actual) === String(expected);
-          }),
+          rows: rows.filter(dataflowFilter(config)),
           operation: "filter",
         };
       } else if (
@@ -1553,27 +1533,9 @@ async function runDataflowDefinition(
       } else if (String(node.type) === "derive") {
         const rows = rowsFromInput(inputs);
         const fields = Array.isArray(config.fields) ? config.fields : [];
+        const projections = fields.map(item => ({ name: String(item.name).trim(), evaluate: compileDerivedValue(item) }));
         output = {
-          rows: rows.map(row => {
-            const next = { ...row };
-            for (const item of fields) {
-              if (!item || typeof item !== "object") continue;
-              const field = item as JsonRecord;
-              const name = String(field.name ?? "").trim();
-              const expression = String(field.expression ?? "").trim();
-              if (!name || !expression) continue;
-              const ref = expression.match(
-                /^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/
-              );
-              if (ref) next[name] = row[ref[1]!];
-              else if (/^-?\d+(?:\.\d+)?$/.test(expression))
-                next[name] = Number(expression);
-              else if (/^(true|false)$/i.test(expression))
-                next[name] = expression.toLowerCase() === "true";
-              else next[name] = expression;
-            }
-            return next;
-          }),
+          rows: rows.map(row => ({ ...row, ...Object.fromEntries(projections.map(({ name, evaluate }) => [name, evaluate(row)])) })),
           operation: "derive",
         };
       } else if (String(node.type) === "join") {

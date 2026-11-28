@@ -68,6 +68,7 @@ export function StructuredResourceForm({
   const [sampleRows, setSampleRows] = useResourceDraftState<
     Array<{ key: string; value: string }>
   >(projectId, "assets", "sample", []);
+  const [sampleJson, setSampleJson] = useResourceDraftState(projectId, "assets", "sampleJson", "");
   const [open, setOpen] = useResourceDraftState(
     projectId,
     tab,
@@ -101,7 +102,7 @@ export function StructuredResourceForm({
             schemaRows.length !== 1 ||
             schemaRows[0]?.name ||
             schemaRows[0]?.type !== "string" ||
-            sampleRows.length
+            sampleRows.length || sampleJson
         );
   const pending =
     Boolean(useResourceDraftSummary(projectId).pending) ||
@@ -160,11 +161,12 @@ export function StructuredResourceForm({
           name: asset.name,
           assetType: asset.assetType,
           schema: schemaRows.filter(row => row.name.trim()),
-          sample: readResourceSample(schemaRows, sampleRows),
+          sample: readResourceSample(schemaRows, sampleRows, sampleJson),
         });
         setAsset({ name: "", sourceId: "", assetType: "dataset" });
         setSchemaRows([{ name: "", type: "string" }]);
         setSampleRows([]);
+        setSampleJson("");
       }
       setOpen(false);
     } catch (error) {
@@ -323,7 +325,7 @@ export function StructuredResourceForm({
           }}
         />
         <RowEditor
-          title="一行样本"
+          title="首行样本"
           helpText="样本行可选。样本值按字段结构转换：number 填数值，boolean 填 true 或 false，string 保留原文。内联资源执行时读取样本；外部资源的样本仅供说明，不会替代实际读取。"
           emptyMessage="未添加样本行。"
           rows={sampleRows}
@@ -340,6 +342,15 @@ export function StructuredResourceForm({
             updateSample(index, "value", second);
           }}
         />
+        <ResourceField label="多行样本（JSON 数组）">
+          <textarea
+            className="min-h-20 w-full rounded border border-border bg-card p-2 font-mono text-sm"
+            value={sampleJson}
+            onChange={event => setSampleJson(event.target.value)}
+            placeholder={'[{"id":"001","amount":120},{"id":"002","amount":80}]'}
+          />
+          <small>每个对象是一行，与上方首行合计最多 200 行。</small>
+        </ResourceField>
       </>
     );
   return (

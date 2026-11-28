@@ -484,11 +484,12 @@ export function analyzeWorkflowDefinition(
         )
       );
     edgeIds.add(edge.id);
-    if (edge.sourceNodeId === edge.targetNodeId && (!edge.loop || profile.runtimeKind === "dataflow"))
+    if (edge.sourceNodeId === edge.targetNodeId && (!edge.loop || profile.runtimeKind === "dataflow" ||
+      (executable && !value.edges.some(other => other && other.sourceNodeId === edge.sourceNodeId && other.targetNodeId !== edge.sourceNodeId && nodeIds.has(other.targetNodeId)))))
       diagnostics.push(
         diagnostic(
           "WF_EDGE_SELF_LOOP",
-          `流程不允许节点自环：${edge.sourceNodeId}。`,
+          `流程不允许节点自环：${edge.sourceNodeId}。有界自环还需连接离开该节点的出口。`,
           location
         )
       );

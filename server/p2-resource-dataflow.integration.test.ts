@@ -225,6 +225,7 @@ describe("P2 项目数据资源与数据流", () => {
         projectId,
         name: "金额标准化",
         udfType: "javascript",
+        artifactRef: "builtin:trim",
         params: [{ name: "amount", type: "number" }],
         returnType: "number",
       });
@@ -254,15 +255,11 @@ describe("P2 项目数据资源与数据流", () => {
         "label",
         "value",
       ]);
-      await pool.query(
-        "UPDATE data_udf SET status='approved' WHERE id=? AND projectId=?",
-        [draftUdf.id, projectId]
-      );
-      expect(
-        (await readonly.data.resourceOptions({ projectId })).udfs.map(
-          option => option.value
-        )
-      ).toEqual([draftUdf.id]);
+      await expect(readonly.data.updateUdf({ projectId, udfId: draftUdf.id, status: "approved" })).rejects.toThrow();
+      await owner.data.updateUdf({ projectId, udfId: draftUdf.id, status: "approved" });
+      expect((await readonly.data.resourceOptions({ projectId })).udfs).toMatchObject([{ value: draftUdf.id, disabled: false }]);
+      await owner.data.updateUdf({ projectId, udfId: draftUdf.id, status: "disabled" });
+      expect((await readonly.data.resourceOptions({ projectId })).udfs).toEqual([]);
       await pool.query(
         "UPDATE data_asset SET status='disabled' WHERE id=? AND projectId=?",
         [assetId, projectId]

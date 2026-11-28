@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Maximize2, MessageSquare, Minimize2, Settings2, X } from "lucide-react";
 import type { ConsoleRoute } from "@shared/console-route";
 import type { AssistantPage } from "./assistant-starters";
@@ -51,19 +52,19 @@ export function AssistantLauncher({
         type="button"
         data-motion-lift=""
         aria-label="打开流程助手"
+        title="流程助手"
         aria-expanded={open}
         aria-controls={visited ? "flow-assistant-panel" : undefined}
-        style={{ display: open ? "none" : undefined }}
-        className="fixed right-4 bottom-4 z-30 inline-flex min-h-11 items-center gap-2 rounded-full border border-primary bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-lg"
+        className="inline-flex size-10 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted"
         onClick={() => {
+          if (open) return close();
           setVisited(true);
           setOpen(true);
         }}
       >
         <MessageSquare size={18} />
-        <span className="hidden sm:inline">流程助手</span>
       </button>
-      {visited && (
+      {visited && createPortal(
         <section
           id="flow-assistant-panel"
           aria-labelledby="flow-assistant-heading"
@@ -139,7 +140,8 @@ export function AssistantLauncher({
               }}
             />}
           </Suspense>
-        </section>
+        </section>,
+        trigger.current?.closest("main") ?? document.body
       )}
     </>
   );

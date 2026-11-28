@@ -1509,10 +1509,6 @@ function FlowConsole({
       data-editor-active={editorActive}
       className="aiflow-console workspace-desktop relative min-h-screen bg-background text-foreground"
     >
-      {!agentSettingsActive && <AssistantLauncher key={user.id} isAdmin={user.role === "admin"}
-        userId={user.id} onNavigate={navigateRoute} scopeNotice={assistantScopeNotice} page={assistantPage}
-        openRequest={workbenchRoute ? assistantTask?.token : undefined} context={{ projectId: routeProjectId ?? (routeWorkflowId && canViewWorkflow ? selectedWorkflow?.projectId : undefined) ?? undefined,
-          workflowId: canViewWorkflow ? routeWorkflowId ?? undefined : undefined }} />}
       {commandOpen && <Suspense fallback={<p role="status" className="fixed right-4 top-20 z-50 rounded-xl border bg-card p-4">正在打开快捷查找…</p>}>
         <WorkspaceCommandDialog target={commandTarget} canManageIdentity={canManageIdentity} isAdmin={user.role === "admin"} onClose={() => setCommandOpen(false)} onNavigate={navigateRoute} />
       </Suspense>}
@@ -1563,6 +1559,10 @@ function FlowConsole({
         </aside>
       )}
       <WorkspaceHeader platformName={general.platformName} user={user} nav={nav} activeSection={activeSection} systemRootView={systemRootView}
+        assistant={!agentSettingsActive && <AssistantLauncher key={user.id} isAdmin={user.role === "admin"}
+          userId={user.id} onNavigate={navigateRoute} scopeNotice={assistantScopeNotice} page={assistantPage}
+          openRequest={workbenchRoute ? assistantTask?.token : undefined} context={{ projectId: routeProjectId ?? (routeWorkflowId && canViewWorkflow ? selectedWorkflow?.projectId : undefined) ?? undefined,
+            workflowId: canViewWorkflow ? routeWorkflowId ?? undefined : undefined }} />}
         theme={theme} onTheme={toggleTheme} onSearch={() => { setCommandTarget("workspace"); setCommandOpen(true); }} onNavigate={navigateSection}
         mobileOpen={mobileNavOpen} onOpenMobile={() => setMobileNavOpen(true)} onLogout={() => {
                 const proceed = () => {
@@ -2992,7 +2992,7 @@ function FlowDesigner({
                   compileCheck.status === "failed"
                     ? "text-red-900"
                     : compileCheck.status === "passed"
-                      ? "text-emerald-900"
+                      ? "text-emerald-900 dark:text-emerald-200"
                       : "text-blue-900"
                 }`}
               >

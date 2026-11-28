@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
-import type { RowDataPacket } from "mysql2/promise";
+import { buildDraft } from "./assistant-draft";
+import { draftText as text, workflowInput, workflowModelInput, type WorkflowInput } from "./assistant-draft-schema";
 import { z } from "zod";
 import { formatConsoleRoute } from "../shared/console-route";
 import { getFlowProfile } from "../shared/flow-profile-contract";
@@ -7,14 +8,11 @@ import { resourceRequestKeyPattern } from "../shared/resource-creation";
 import type { Tool } from "./_core/llm";
 import type { AssistantWorkContext } from "./assistant-workspace";
 import { commitWorkspace, prepareWorkspace, scopedWorkspaceSchema, workspaceMutations, workspaceQueries, workspaceSchema, type WorkspaceInput, type WorkspaceScope } from "./assistant-workspace";
-import { dataflowResourceDiagnostics } from "./dataflow-resource-readiness";
-import { getSharedPool } from "./db";
 import {
   getP1SystemSettings,
   listWorkflowTasks,
   updateP1SystemSetting,
 } from "./p1-service";
-import { listDataResourceOptions } from "./p2-service";
 import {
   createProjectWorkflow,
   getProject,
@@ -24,90 +22,10 @@ import {
 } from "./project-service";
 import { mergeSystemSettingValue } from "./system-setting-config";
 import {
-  analyzeWorkflowDefinition,
   type WorkflowDefinition,
-  type WorkflowNode,
 } from "./workflow-compiler";
 import { listWorkflows } from "./workflow-service";
 
-const text = (limit: number) => z.string().trim().min(1).max(limit);
-const projectId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
-const nodeId = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/);
-const nodeBase = { id: nodeId, name: text(80) };
-const operators = {
-  equals: "等于",
-  notEquals: "不等于",
-  greaterThan: "大于",
-  lessThan: "小于",
-  contains: "包含",
-} as const;
-const assignees = {
-  initiator: "发起人",
-  initiator_manager: "发起人的直属主管",
-  department_manager: "发起人所在部门的负责人",
-  role: "权限角色",
-} as const;
-const operator = z.enum(["equals", "notEquals", "greaterThan", "lessThan", "contains"]);
-const dataField = text(160);
-const scalar = z.union([z.number(), text(120), z.boolean()]);
-const graphNode = z.discriminatedUnion("type", [
-  z.strictObject({ ...nodeBase, type: z.enum(["start", "end", "state"]) }),
-  z.strictObject({ ...nodeBase, type: z.literal("parallel"), joinId: nodeId.describe("并行发出至少两条普通连线，填对应 merge 节点 ID") }),
-  z.strictObject({ ...nodeBase, type: z.literal("merge"), forkId: nodeId.describe("所有并行分支到此汇合，填对应 parallel 节点 ID") }),
-  z.strictObject({
-    ...nodeBase,
-    type: z.literal("operate"),
-    assignee: z.enum([
-      "initiator",
-      "initiator_manager",
-      "department_manager",
-      "role",
-    ]),
-    role: text(100).optional(),
-    instruction: text(300).optional(),
-  }),
-  z.strictObject({
-    ...nodeBase,
-    type: z.literal("condition"),
-    field: z
-      .string()
-      .regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/)
-      .describe("运行输入字段名，如 amount"),
-    operator,
-    value: scalar,
-  }),
-  z.strictObject({
-    ...nodeBase,
-    type: z.literal("source"),
-    asset: text(160).describe("当前业务已有数据资产的全名或真实 ID"),
-    versionId: projectId.optional().describe("已确认的固定资源版本 ID；可省略"),
-    limit: z.number().int().min(1).max(100_000).optional(),
-  }),
-  z.strictObject({
-    ...nodeBase,
-    type: z.literal("filter"),
-    field: dataField,
-    operator: operator.optional(),
-    value: scalar,
-  }),
-  z.strictObject({ ...nodeBase, type: z.literal("map"), columns: z.array(dataField).min(1).max(32) }),
-  z.strictObject({
-    ...nodeBase,
-    type: z.literal("aggregate"),
-    groupBy: z.array(dataField).max(16),
-    metrics: z.array(z.strictObject({
-      name: dataField,
-      operation: z.enum(["count", "sum", "min", "max", "avg"]),
-      field: dataField.optional().describe("除 count 之外须指定输入列"),
-    })).min(1).max(16),
-  }),
-  z.strictObject({ ...nodeBase, type: z.literal("output"), outputName: dataField }),
-]);
-const edge = z.strictObject({
-  from: nodeId,
-  to: nodeId,
-  branch: z.enum(["true", "false", "approved", "rejected"]).optional(),
-});
 const taskQuery = z.strictObject({
   limit: z.number().int().min(1).max(20).optional(),
 });
@@ -115,24 +33,6 @@ const workflowQuery = z.strictObject({
   search: z.string().trim().max(100).optional(),
   limit: z.number().int().min(1).max(20).optional(),
 });
-const workflowInput = z.strictObject({
-  projectId: projectId.optional(),
-  projectName: text(160).optional(),
-  name: text(160),
-  description: text(1200).optional(),
-  flowType: z.enum(["control", "state", "data"]),
-  nodes: z.array(graphNode).min(2).max(32),
-  edges: z.array(edge).min(1).max(60),
-});
-// Expose all conditional fields to the model in one object. Providers may ignore nested
-// discriminated unions in function declarations. The server still parses workflowInput.
-const workflowModelNode = z.strictObject(
-  Object.assign({}, ...graphNode.options.map(variant => variant.shape)) as z.ZodRawShape
-).partial().extend({
-  ...nodeBase,
-  type: z.enum(["start", "end", "state", "operate", "condition", "parallel", "merge", "source", "filter", "map", "aggregate", "output"]),
-}).describe("只填写该 type 所需的字段。source 使用 asset，filter 使用 field、operator、value，aggregate 使用 groupBy、metrics。");
-const workflowModelInput = workflowInput.extend({ nodes: z.array(workflowModelNode).min(2).max(32) });
 const watermarkInput = z.strictObject({
   enabled: z.boolean().optional(),
   text: z.string().trim().max(120).optional(),
@@ -167,7 +67,7 @@ export const assistantToolDefinitions: Tool[] = [
   ),
   tool(
     "createWorkflowDraft",
-    "准备当前项目的状态、控制或数据流程草稿，确认后才创建。节点 ID 用英文字母开头，显示名称可用中文。状态流程用初始 state 和连接到 end 的结果 state，审批用 operate。条件连 true 和 false，并行用 parallel 和 merge，分别填 joinId 和 forkId。显式拒绝路线用 approved、rejected，否则拒绝会取消流程。数据流程用 source（asset 填真实资产全名或 ID）、filter、map、aggregate、output 或 end，连线不填 branch。调整时重发完整图。会话已绑定项目时省略项目字段。",
+    "准备本项目的可确认草稿。保持客户指定的所有步骤。state/control 用 operate.outcomes 和 edge.branch 对应办理结果，退回的边写 loopMaxIterations。条件连 true 和 false。并行用 parallel.joinId 和 merge.forkId。subflow.childWorkflow 填本项目已发布流程全名或 ID，固定版本持久调用。data 用 source.asset 绑定真实资产。join 的 leftFrom/rightFrom 引用左右节点 ID，左右键分别填 leftKeys/rightKeys。project 用 projections，derive 用 derivedFields，sort 用 sortBy。服务节点只支持项目已登记端点的 GET 相对路径。调整时重发完整图。",
     workflowModelInput
   ),
   tool(
@@ -177,7 +77,6 @@ export const assistantToolDefinitions: Tool[] = [
   ),
 ];
 
-type WorkflowInput = z.infer<typeof workflowInput>;
 type WatermarkInput = z.infer<typeof watermarkInput>;
 type Preview = { title: string; summary: string; details: string[] };
 export type AssistantToolProposal = Preview &
@@ -257,231 +156,6 @@ async function targetProject(
   )
     bad("指定项目名称与当前业务项目不一致。");
   return { id, name: String(project.name) };
-}
-
-async function findRole(name: string) {
-  const [roles] = await getSharedPool().query<RowDataPacket[]>(
-    "SELECT code,name FROM iam_role WHERE code=? OR name=? LIMIT 2",
-    [name, name]
-  );
-  if (roles.length !== 1)
-    bad(
-      `无法唯一匹配审批角色“${name}”，请提供系统中已有角色的准确名称或代号。`
-    );
-  return { name: String(roles[0].name), code: String(roles[0].code) };
-}
-
-/** Position the graph in dependency order; parallel branches occupy separate rows. */
-function layout(nodes: WorkflowNode[], edges: WorkflowDefinition["edges"]) {
-  const incoming = new Map(nodes.map(node => [node.id, 0]));
-  const levels = new Map<string, number>();
-  const rows = new Map<number, number>();
-  for (const edge of edges)
-    incoming.set(edge.targetNodeId, (incoming.get(edge.targetNodeId) ?? 0) + 1);
-  const ready = nodes.filter(node => !incoming.get(node.id));
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  for (const node of ready) {
-    const level = levels.get(node.id) ?? 0;
-    const row = rows.get(level) ?? 0;
-    node.position = { x: level * 280, y: row * 190 };
-    rows.set(level, row + 1);
-    for (const next of edges.filter(edge => edge.sourceNodeId === node.id)) {
-      const target = byId.get(next.targetNodeId);
-      if (!target) continue;
-      levels.set(target.id, Math.max(level + 1, levels.get(target.id) ?? 0));
-      incoming.set(target.id, incoming.get(target.id)! - 1);
-      if (!incoming.get(target.id)) ready.push(target);
-    }
-  }
-}
-
-async function buildDraft(actor: ProjectUser, targetId: string, input: WorkflowInput) {
-  const nodes: WorkflowNode[] = [];
-  const details: string[] = [];
-  const roles = new Map<string, Awaited<ReturnType<typeof findRole>>>();
-  const resources = input.flowType === "data" && input.nodes.some(node => node.type === "source")
-    ? await listDataResourceOptions(actor, targetId, { includeAssetMetadata: true })
-    : null;
-  for (const node of input.nodes) {
-    const config: Record<string, unknown> = {};
-    let description = node.name;
-    if (node.type === "parallel") {
-      const targets = input.edges.filter(edge => edge.from === node.id).map(edge => edge.to);
-      if (targets.length < 2 || new Set(targets).size !== targets.length) bad("并行路由至少需要两个不同分支。");
-      const join = input.nodes.find(candidate => candidate.id === node.joinId);
-      if (join?.type !== "merge" || join.forkId !== node.id) bad("并行路由与汇合节点需要相互绑定。");
-      Object.assign(config, { nodeDh: node.id, jdmc: node.name, broadcast: true, parallelJoinNodeId: join.id,
-        defaultRoute: targets[targets.length - 1], routes: targets.map((id, i) => ({
-          handle: id, name: input.nodes.find(n => n.id === id)?.name ?? id, targetNodeId: id, conditions: [], priority: targets.length - i,
-        })) });
-      description += " · 并行启动 " + targets.length + " 个分支";
-    } else if (node.type === "merge") {
-      const fork = input.nodes.find(candidate => candidate.id === node.forkId);
-      if (fork?.type !== "parallel" || fork.joinId !== node.id) bad("汇合节点需要引用对应的并行路由。");
-      Object.assign(config, { nodeDh: node.id, jdmc: node.name, parallelForNodeId: fork.id });
-      if (input.flowType === "state") Object.assign(config, { stateType: "business", flowStatus: node.name });
-      description += " · 等待全部并行分支汇合";
-    } else if (node.type === "operate") {
-      Object.assign(config, {
-        nodeDh: node.id,
-        czmc: node.name,
-        assigneeMode: node.assignee,
-        assigneeFallback: "error",
-        instruction: node.instruction ?? node.name,
-      });
-      let assignee: string = assignees[node.assignee];
-      if (node.assignee === "role") {
-        if (!node.role) bad(`请补充“${node.name}”的处理角色。`);
-        const role = roles.get(node.role) ?? (await findRole(node.role));
-        roles.set(node.role, role);
-        config.assigneeRoleCode = role.code;
-        assignee = `${role.name}（${role.code}）`;
-      } else if (node.role)
-        bad(`“${node.name}”指定角色时须选择 role 处理方式。`);
-      if (
-        input.edges.some(
-          edge =>
-            edge.from === node.id &&
-            (edge.branch === "approved" || edge.branch === "rejected")
-        )
-      ) {
-        config.outcomeMode = "explicit";
-        config.outcomes = [
-          {
-            code: "approved",
-            label: "同意",
-            sourceHandle: "approved",
-            decision: "approved",
-          },
-          {
-            code: "rejected",
-            label: "拒绝",
-            sourceHandle: "rejected",
-            decision: "rejected",
-            requireComment: true,
-          },
-        ];
-      } else config.outcomeMode = "legacy_cancel";
-      description +=
-        ` · 办理人：${assignee}` +
-        (node.instruction ? ` · ${node.instruction}` : "");
-    } else if (node.type === "condition" || node.type === "filter") {
-      const operation = node.operator ?? "equals";
-      if (
-        ["greaterThan", "lessThan"].includes(operation) &&
-        typeof node.value !== "number"
-      )
-        bad(`“${node.name}”的数值条件必须提供数字。`);
-      if (operation === "contains" && typeof node.value !== "string")
-        bad(`“${node.name}”的包含条件必须提供文字。`);
-      Object.assign(config, node.type === "condition"
-        ? { left: "{{input." + node.field + "}}", operator: operation, right: node.value }
-        : { filterField: node.field, operator: operation, filterValue: node.value });
-      description += ` · 输入 ${node.field} ${operators[operation]} ${node.value}`;
-    } else if (node.type === "state") {
-      Object.assign(config, {
-        nodeDh: node.id,
-        jdmc: node.name,
-        flowStatus: node.name,
-        stateType: "business",
-      });
-    } else if (node.type === "source") {
-      if (!resources) bad("资源节点只能用于数据流程。");
-      const named = resources.assets.filter(asset => asset.name === node.asset);
-      const asset = resources.assets.find(asset => asset.value === node.asset) ?? (named.length === 1 ? named[0] : undefined);
-      if (!asset) {
-        if (named.length > 1) bad(`当前项目有多个同名数据资产“${node.asset}”，请提供准确的资产 ID。`);
-        bad(`当前项目找不到数据资产“${node.asset}”，请提供已有资产的全名或 ID。`);
-      }
-      const assetName = asset.name ?? node.asset;
-      if (asset.disabled) bad(`项目数据资产“${assetName}”暂不可读取。`);
-      const versions = resources.connectorVersions.filter(version =>
-        version.assetId === asset.value && version.kind !== "receipt_write" && version.enabled
-      );
-      const pinned = node.versionId
-        ? versions.find(version => version.id === node.versionId)
-        : !asset.nativeReadable && versions.length === 1 ? versions[0] : undefined;
-      if (node.versionId && !pinned) bad(`数据资产“${assetName}”没有该可读版本。`);
-      if (!asset.nativeReadable && versions.length > 1 && !pinned)
-        bad(`数据资产“${assetName}”有多个可读版本，请指定版本 ${versions.slice(0, 5).map(version => `${version.label}（${version.id}）`).join("、")}。`);
-      Object.assign(config, { assetId: asset.value, limit: node.limit ?? 200, ...(pinned ? { connectorVersionId: pinned.id } : {}) });
-      description += ` · 数据资产 ${assetName}` + (pinned ? ` · 版本 ${pinned.label}` : "");
-    } else if (node.type === "map") {
-      config.columns = node.columns;
-      description += ` · 保留 ${node.columns.join("、")}`;
-    } else if (node.type === "aggregate") {
-      Object.assign(config, { groupBy: node.groupBy, metrics: node.metrics });
-      description += ` · 指标 ${node.metrics.map(metric => metric.name).join("、")}`;
-    } else if (node.type === "output") {
-      config.outputName = node.outputName;
-      description += ` · 结果集 ${node.outputName}`;
-    }
-    nodes.push({
-      id: node.id,
-      name: node.name,
-      type: node.type === "parallel" ? "router" : node.type === "merge"
-        ? input.flowType === "state" ? "state" : "transform"
-        : node.type,
-      position: { x: 0, y: 0 },
-      config,
-    });
-    details.push(description);
-  }
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  const branchNames = {
-    true: "成立",
-    false: "不成立",
-    approved: "同意",
-    rejected: "拒绝",
-  };
-  const edges = input.edges.map((edge, index) => {
-    const from = byId.get(edge.from);
-    const to = byId.get(edge.to);
-    if (!from || !to) bad("连线指向不存在的节点。");
-    const allowedBranch =
-      from.type === "condition"
-        ? ["true", "false"]
-        : from.type === "operate"
-          ? ["approved", "rejected"]
-          : [];
-    if (edge.branch && !allowedBranch.includes(edge.branch))
-      bad(`“${from.name}”不支持该连线分支。`);
-    details.push(
-      `${from.name}${edge.branch ? "（" + branchNames[edge.branch] + "）" : ""} → ${to.name}`
-    );
-    return {
-      id: "edge-" + (index + 1),
-      sourceNodeId: from.id,
-      targetNodeId: to.id,
-      ...(from.config.broadcast ? { sourceHandle: edge.to } : edge.branch ? { sourceHandle: edge.branch } : {}),
-    };
-  });
-  layout(nodes, edges);
-  const definition: WorkflowDefinition = {
-    schemaVersion: 1,
-    nodes,
-    edges,
-    viewport: { x: 0, y: 0, zoom: 0.85 },
-    settings: {},
-  };
-  const result = analyzeWorkflowDefinition(definition, {
-    flowType: input.flowType,
-    executable: true,
-  });
-  if (!result.ok)
-    bad(
-      result.diagnostics
-        .slice(0, 6)
-        .map(item => item.message)
-        .join("；")
-    );
-  if (resources) {
-    const diagnostics = await dataflowResourceDiagnostics(getSharedPool(), targetId, definition);
-    if (diagnostics.length) bad(diagnostics.slice(0, 6).map(item => item.message).join("；"));
-  }
-  if (roles.size)
-    details.push("审批角色按运行时有效授权分配；无人获授权时该节点将报错。");
-  return { definition, details };
 }
 
 function watermarkPatch(input: WatermarkInput) {

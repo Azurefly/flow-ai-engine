@@ -72,6 +72,14 @@ function scripted(...answers: InvokeResult[]) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Agent conversation execution with scripted model responses", () => {
+  it.each([false, true])("建流未取得提案时拦截虚构的成果，读工具曾执行=%s", async read => {
+    const claim = reply("已成功为您创建流程草稿，流程 ID：fakeWorkflow123。");
+    const deps = read ? scripted(reply("", { name: "searchWorkflows", args: {} }), claim) : scripted(claim);
+    deps.prepare.mockResolvedValue({ kind: "read", message: "已查询可见流程。", result: [], links: [] });
+    const result = await runAssistantTurn(actor, session, "创建一个审批流程", deps);
+    expect(result.task).toMatchObject({ status: "failed", failureCode: "draft_unconfirmed" });
+    expect(JSON.stringify(result.messages)).not.toContain("fakeWorkflow123");
+  });
   it("提供服务器时刻和用户时区供相对日期统计使用", async () => {
     const deps = scripted(reply("查询时间范围"));
     await runAssistantTurn(actor, session, "昨天的统计", deps, undefined, undefined, "Asia/Singapore");

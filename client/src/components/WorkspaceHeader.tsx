@@ -26,6 +26,7 @@ export function WorkspaceHeader({
   theme,
   onTheme,
   onSearch,
+  assistant,
   onNavigate,
   onLogout,
   mobileOpen,
@@ -39,6 +40,7 @@ export function WorkspaceHeader({
   theme?: string;
   onTheme?: () => void;
   onSearch: () => void;
+  assistant?: React.ReactNode;
   onNavigate: (section: WorkspaceSection) => void;
   onLogout: () => void;
   mobileOpen: boolean;
@@ -137,6 +139,7 @@ export function WorkspaceHeader({
           data-aiflow-user-actions
           className="ml-auto flex shrink-0 items-center gap-2 px-4"
         >
+          {assistant}
           <Button
             data-workspace-search-trigger
             variant="outline"

@@ -53,3 +53,12 @@ it("validates structured sample values and empty samples", () => {
     )
   ).toThrow();
 });
+
+it("合并首行与 JSON 样本，保留类型并检查每一行和总行数", () => {
+  expect(readResourceSample(schema, [{ key: "id", value: "001" }], '[{"id":"002","amount":0,"active":false},{"id":"003","amount":null}]'))
+    .toEqual([{ id: "001" }, { id: "002", amount: 0, active: false }, { id: "003", amount: null }]);
+  expect(() => readResourceSample(schema, [], '[{},{"active":"false"}]')).toThrow("第 2 行");
+  expect(() => readResourceSample(schema, [], '{"id":"002"}')).toThrow("对象数组");
+  expect(() => readResourceSample(schema, [], "[false]")).toThrow("第 1 行");
+  expect(() => readResourceSample(schema, [{ key: "id", value: "1" }], JSON.stringify(Array(200).fill({})))).toThrow("200");
+});

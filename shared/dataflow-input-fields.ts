@@ -93,7 +93,7 @@ export function dataflowInputFields(
             item &&
             typeof item.name === "string" &&
             item.name.trim() &&
-            String(item.expression ?? "").trim()
+            (item.formula || String(item.expression ?? "").trim())
               ? [item.name.trim()]
               : []
           )

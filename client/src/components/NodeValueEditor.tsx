@@ -56,11 +56,13 @@ export function NodeValueEditor({
   const [field, setField] = useState("");
   const [pickerError, setPickerError] = useState("");
   const [numberDraft, setNumberDraft] = useState(String(value ?? ""));
+  const [editingNumber, setEditingNumber] = useState(typeof value === "number");
   useEffect(() => {
     if (!Object.is(value, emitted.current)) {
       emitted.current = value;
       setParts(parse(value));
       setNumberDraft(String(value ?? ""));
+      setEditingNumber(typeof value === "number");
       setEditing(null);
     }
   }, [value]);
@@ -75,7 +77,7 @@ export function NodeValueEditor({
   const fixedType =
     value === null
       ? "null"
-      : typeof value === "number"
+      : typeof value === "number" || (value === "" && editingNumber)
         ? "number"
         : typeof value === "boolean"
           ? "boolean"
@@ -126,6 +128,7 @@ export function NodeValueEditor({
               value={fixedType}
               onChange={event => {
                 const type = event.target.value;
+                setEditingNumber(type === "number");
                 const next =
                   type === "number"
                     ? Number.isFinite(Number(value))

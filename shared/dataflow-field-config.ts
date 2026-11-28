@@ -1,4 +1,5 @@
 import { readDataflowSortFields } from "./dataflow-sort-config";
+import { compileDerivedValue } from "./dataflow-derive";
 
 export function validateDataflowFields(
   kind: "project" | "derive" | "sort",
@@ -16,7 +17,7 @@ export function validateDataflowFields(
       throw new Error("数据字段配置必须是对象。");
     const item = field as Record<string, unknown>;
     const keys =
-      kind === "project" ? ["source", "target"] : ["name", "expression"];
+      kind === "project" ? ["source", "target"] : item.formula === undefined ? ["name", "expression"] : ["name"];
     if (
       keys.some(
         key => typeof item[key] !== "string" || !String(item[key]).trim()
@@ -28,6 +29,7 @@ export function validateDataflowFields(
           : "派生需填写字段名称和表达式。"
       );
     const name = String(item[kind === "project" ? "target" : "name"]).trim();
+    if (kind === "derive") compileDerivedValue(item);
     if (outputs.has(name)) throw new Error("输出字段名称不能重复。");
     outputs.add(name);
   }

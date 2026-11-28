@@ -16,7 +16,13 @@ describe("画布多分支连线", () => {
     expect(canConnectCanvasNodes(router, router, [], "control")).toBe(true);
     expect(canConnectCanvasNodes(router, router, [], "data")).toBe(false);
     const review = node("review", "operate");
-    expect(canConnectCanvasNodes(review, review, [], "control")).toBe(true);
+    expect(canConnectCanvasNodes(review, review, [], "control")).toBe(false);
+    const retry = { id: "review", data: { kind: "operate" as const, config: {
+      outcomeMode: "explicit", outcomes: [{ code: "retry" }, { code: "approved" }],
+    } } };
+    expect(canConnectCanvasNodes(retry, retry, [], "control")).toBe(true);
+    const rest = node("request", "rest");
+    expect(canConnectCanvasNodes(rest, rest, [], "control")).toBe(false);
     expect(canConnectCanvasNodes(review, review, [], "state")).toBe(false);
   });
   it("数据开始节点可连接多路资源，控制流程保留单出口限制", () => {

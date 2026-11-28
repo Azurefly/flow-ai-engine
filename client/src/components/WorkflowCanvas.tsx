@@ -29,6 +29,7 @@ import { SERVICE_NODE_CONFIG_GROUPS } from "@shared/service-node-config-groups";
 import { nodeValueSources, usesNodeValueReferences } from "@shared/node-value-reference";
 import { visibleNodeConfigFields, hasRetiredHttpValidation, removeRetiredHttpValidation } from "@shared/node-config-visibility";
 import { NodeValueEditor, NodeValueSources } from "./NodeValueEditor";
+import { DerivedValueEditor } from "./DerivedValueEditor";
 import {
   dataflowInputFields,
   usesDataflowInputFieldSuggestions,
@@ -158,6 +159,7 @@ import {
   validateNodeConfig,
 } from "@shared/workflow-node-contract";
 import { isFlowNodeAllowed } from "@shared/flow-profile-contract";
+import { synchronousSubflowHint } from "@shared/subflow-profile";
 import { matchesWorkflowDefinitionSnapshot } from "@shared/workflow-publish";
 import {
   hasStateInnateOperation,
@@ -205,7 +207,7 @@ type ReuseTemplate = {
   nodeType: TemplateNodeType;
   config: NodeConfig;
 };
-type ReuseSubflow = { id: string; name: string; isEnabled: boolean };
+type ReuseSubflow = { id: string; name: string; isEnabled: boolean; definition?: { nodes?: Array<{ type: string }> } };
 type InspectorMode = "normal" | "compact" | "maximized";
 type ConfigState = "partial" | "editing" | "complete";
 type CanvasContextMenu = {
@@ -671,7 +673,7 @@ function ConfigFieldEditor({
   disabled,
   runtimeOptions,
   fieldSuggestions,
-  runtimePlaceholder = "请选择已启用的私有子流程",
+  runtimePlaceholder = "请选择",
   runtimeError,
   onRetryOptions,
   aggregateMetrics = false,
@@ -2047,11 +2049,9 @@ function StructuredListRow({
         </div>
         {originalSpecs.map(spec => fieldKey === "data_derive" && spec.key === "expression" ? (
           <div key={spec.key} className={canvasCompactLabelClass}>
-            <span>字段取值</span>
             <NodeValueSources.Provider value={[{ key: "", label: "当前行数据", fields: valueSources.find(source => source.key === "input")?.fields ?? [], hint: "选择当前记录中的字段。" }]}>
-              <NodeValueEditor value={String(record.expression ?? "")} disabled={disabled} textOnly singleField label="派生字段取值" onChange={value => onChange({ ...record, expression: String(value) })}/>
+              <DerivedValueEditor record={record} disabled={disabled} onChange={onChange} />
             </NodeValueSources.Provider>
-            <p className="node-value-hint">引用一个现有字段，或填写固定内容。纯数字按数字处理，true／false 按是／否处理。</p>
           </div>
         ) : (
           <label
@@ -3919,9 +3919,11 @@ export default function WorkflowCanvas({
     canConnectCanvasNodes(source, { id: "", data: { kind, config: {} } }, edges, flowType);
   const normalizedNodeSearch = nodePaletteSearch.trim().toLowerCase();
   const categoryFor = (type: NodeKind) => ["http", "rest", "method", "llm"].includes(type) ? "service" : ["state", "operate", "form"].includes(type) ? "human" : ["start", "end", "condition", "router", "wait", "message_catch", "milestone", "subflow"].includes(type) ? "control" : "data";
+  const isCompatibilityNode = (kind: NodeKind) => ["http", "edit_sql", "output"].includes(kind);
   const visiblePalette = availablePalette.filter(item =>
     (!connectionSource || isAppendTarget(connectionSource, item.type)) &&
-    (nodeCategory === "all" || categoryFor(item.type) === nodeCategory) &&
+    (nodeCategory === "compatibility" ? isCompatibilityNode(item.type) :
+      (!isCompatibilityNode(item.type) || normalizedNodeSearch) && (nodeCategory === "all" || categoryFor(item.type) === nodeCategory)) &&
     (!normalizedNodeSearch || item.type.includes(normalizedNodeSearch) || item.label.toLowerCase().includes(normalizedNodeSearch) || item.description.toLowerCase().includes(normalizedNodeSearch))
   );
   const {
@@ -4045,7 +4047,7 @@ export default function WorkflowCanvas({
                       }}
                     />
                   </label>
-                  <label className={canvasStackedLabelClass}>节点分类<select className={canvasSelectClass} value={nodeCategory} onChange={event => setNodeCategory(event.target.value)}><option value="all">全部节点</option>{[["control","流程控制"],["service","服务与 AI"],["human","人员与表单"],["data","数据处理"]].filter(([id]) => availablePalette.some(item => categoryFor(item.type) === id)).map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+                  <label className={canvasStackedLabelClass}>节点分类<select className={canvasSelectClass} value={nodeCategory} onChange={event => setNodeCategory(event.target.value)}><option value="all">常用节点</option>{[["control","流程控制"],["service","服务与 AI"],["human","人员与表单"],["data","数据处理"]].filter(([id]) => availablePalette.some(item => categoryFor(item.type) === id)).map(([id,label]) => <option key={id} value={id}>{label}</option>)}{availablePalette.some(item => isCompatibilityNode(item.type)) && <option value="compatibility">兼容节点</option>}</select></label>
                   {appendSource && <Button
                     type="button"
                     variant={connectNext ? "secondary" : "outline"}
@@ -4179,7 +4181,8 @@ export default function WorkflowCanvas({
                                 variant="outline"
                                 className="aiflow-type-control h-11 min-h-11 justify-start gap-2 truncate border-aiflow-special-border text-aiflow-special hover:bg-aiflow-special-surface min-[1024px]:h-9 min-[1024px]:min-h-0"
                                 aria-label={`添加子流程：${subflow.name}`}
-                                title={subflow.name}
+                                disabled={Boolean(synchronousSubflowHint(flowType, subflow.definition?.nodes))}
+                                title={synchronousSubflowHint(flowType, subflow.definition?.nodes) ?? subflow.name}
                                 onClick={() =>
                                   addReusableNode({
                                     type: "subflow",
@@ -4192,7 +4195,7 @@ export default function WorkflowCanvas({
                                 }
                               >
                                 <FolderTree size={13} className="shrink-0" />
-                                <span className="truncate">{subflow.name}</span>
+                                <span className="truncate">{subflow.name}{synchronousSubflowHint(flowType, subflow.definition?.nodes) && "（需持久调用）"}</span>
                               </Button>
                             ))}
                           </div>
@@ -4715,6 +4718,8 @@ export default function WorkflowCanvas({
             <Background color="var(--aiflow-canvas-dot)" gap={24} size={1} />
             <MiniMap
               className={compactReadOnlyPreview ? "hidden" : "hidden md:block"}
+              bgColor="var(--card)"
+              maskColor="color-mix(in srgb, var(--muted) 68%, transparent)"
               nodeColor={node => colorFor((node.data as FlowNodeData).kind)}
               pannable
               zoomable
@@ -5051,10 +5056,10 @@ export default function WorkflowCanvas({
                                   : field.key === "subflowId"
                                     ? subflows
                                         .filter(subflow => subflow.isEnabled)
-                                        .map(subflow => ({
-                                          value: subflow.id,
-                                          label: subflow.name,
-                                        }))
+                                        .map(subflow => {
+                                          const reason = synchronousSubflowHint(flowType, subflow.definition?.nodes);
+                                          return { value: subflow.id, label: subflow.name + (reason ? "（需持久调用）" : ""), disabled: Boolean(reason), reason };
+                                        })
                                     : field.key === "compensationNodeId"
                                       ? nodes
                                           .filter(
@@ -5132,6 +5137,9 @@ export default function WorkflowCanvas({
                             runtimePlaceholder={
                               selected.data.kind === "llm" && field.key === "model"
                                 ? runtimeModels.isLoading ? "正在加载模型目录…" : runtimeModels.data?.length ? "使用目录默认模型" : "暂无模型，请在系统配置中配置模型服务"
+                                : field.key === "connectorVersionId"
+                                ? selected.data.kind === "sink" ? "请选择写回连接器版本" : "使用当前资源（可固定版本）"
+                                : field.key === "subflowId" ? "请选择已启用的私有子流程"
                                 : field.key === "parallelJoinNodeId"
                                 ? "请选择有两条入线的汇聚节点"
                                 : projectId && field.key === selectedResourceKey

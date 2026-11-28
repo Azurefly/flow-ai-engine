@@ -10,6 +10,8 @@ const services = vi.hoisted(() => ({
   createProjectWorkflow: vi.fn(),
   listDataResourceOptions: vi.fn(),
   dataflowResourceDiagnostics: vi.fn(),
+  inspectRunParticipants: vi.fn(),
+  bindDurableCalls: vi.fn(),
   listWorkflowTasks: vi.fn(),
   updateP1SystemSetting: vi.fn(),
   getP1SystemSettings: vi.fn(),
@@ -19,6 +21,10 @@ const services = vi.hoisted(() => ({
 vi.mock("./project-service", () => services);
 vi.mock("./p2-service", () => services);
 vi.mock("./dataflow-resource-readiness", () => services);
+vi.mock("./workflow-run-readiness", () => services);
+vi.mock("./durable-subflow-binding", async importOriginal => ({
+  ...await importOriginal<typeof import("./durable-subflow-binding")>(), bindDurableCalls: services.bindDurableCalls,
+}));
 vi.mock("./p1-service", () => services);
 vi.mock("./workflow-service", () => services);
 vi.mock("./db", () => ({ getSharedPool: () => ({ query: services.query }) }));
@@ -78,6 +84,8 @@ beforeEach(() => {
   services.query.mockResolvedValue([[{ code: "finance", name: "财务" }]]);
   services.listDataResourceOptions.mockResolvedValue({ assets: [], connectorVersions: [] });
   services.dataflowResourceDiagnostics.mockResolvedValue([]);
+  services.inspectRunParticipants.mockResolvedValue({ diagnostics: [], checks: [] });
+  services.bindDurableCalls.mockImplementation(async definition => definition);
 });
 
 describe("对话业务工具", () => {
@@ -256,6 +264,67 @@ describe("对话业务工具", () => {
       prepareAssistantTool(user, "createWorkflowDraft", graph, context)
     ).rejects.toThrow(/分支|不可达/);
     expect(services.createProjectWorkflow).not.toHaveBeenCalled();
+  });
+  it("退回补正保留有界回边、显式出口、业务终态和办理人诊断", async () => {
+    const step = (id: string, type: string) => ({ id, type, name: id });
+    const graph = {
+      name: "部门初审补正", flowType: "state",
+      nodes: [step("start", "start"), step("reviewing", "state"),
+        { ...step("review", "operate"), assignee: "initiator", outcomes: [{ code: "pass", label: "同意" }, { code: "revise", label: "补正" }] },
+        step("revising", "state"), { ...step("revise", "operate"), assignee: "initiator" }, step("done", "state"), step("end", "end")],
+      edges: [{ from: "start", to: "reviewing" }, { from: "reviewing", to: "review" },
+        { from: "review", to: "revising", branch: "revise" }, { from: "revising", to: "revise" },
+        { from: "revise", to: "reviewing", loopMaxIterations: 3 }, { from: "review", to: "done", branch: "pass" }, { from: "done", to: "end" }],
+    };
+    const preview = await prepareAssistantTool(user, "createWorkflowDraft", graph, context);
+    if (preview.kind !== "proposal" || preview.proposal.tool !== "createWorkflowDraft") throw new Error("缺少状态草稿");
+    const { definition } = preview.proposal.payload;
+    expect(definition.edges.find(edge => edge.sourceNodeId === "revise")).toMatchObject({ loop: { maxIterations: 3 } });
+    expect(definition.nodes.find(node => node.id === "done")?.config.stateType).toBe("terminal");
+    expect(new Set(definition.nodes.map(node => JSON.stringify(node.position))).size).toBe(graph.nodes.length);
+    services.inspectRunParticipants.mockResolvedValueOnce({ diagnostics: [{ code: "WF_PARTICIPANTS_UNAVAILABLE", message: "角色无人办理" }], checks: [] });
+    await expect(prepareAssistantTool(user, "createWorkflowDraft", graph, context)).rejects.toThrow("角色无人办理");
+  });
+  it("保留里程碑、并行双签、固定版本持久子流程和转换节点", async () => {
+    services.listWorkflows.mockResolvedValue([{ id: "childPublished", name: "分级审批", definitionVersion: 7 }]);
+    const graph = {
+      name: "立项双签", flowType: "control",
+      nodes: [
+        { id: "start", type: "start", name: "开始" }, { id: "accepted", type: "milestone", name: "立项" },
+        { id: "fork", type: "parallel", joinId: "join", name: "双签" },
+        ...["finance", "legal"].map(id => ({ id, type: "operate", name: id, assignee: "initiator", approvalMode: "all" })),
+        { id: "join", type: "merge", forkId: "fork", name: "汇合" }, { id: "child", type: "subflow", childWorkflow: "分级审批", name: "分级审批" },
+        { id: "archive", type: "transform", name: "归档", config: { mappings: { archived: true } } }, { id: "end", type: "end", name: "结束" }],
+      edges: [["start","accepted"],["accepted","fork"],["fork","finance"],["fork","legal"],["finance","join"],["legal","join"],["join","child"],["child","archive"],["archive","end"]].map(([from,to]) => ({from,to})),
+    };
+    const preview = await prepareAssistantTool(user, "createWorkflowDraft", graph, context);
+    if (preview.kind !== "proposal" || preview.proposal.tool !== "createWorkflowDraft") throw new Error("缺少控制草稿");
+    const { definition } = preview.proposal.payload;
+    expect(definition.nodes.find(node => node.id === "child")?.config).toMatchObject({ subflowId: "childPublished", childVersion: 7, executionMode: "durable_child" });
+    expect(definition.nodes.find(node => node.id === "legal")?.config.operateAttributeMap).toMatchObject({ signForFlag: "andSignFor" });
+    expect(services.bindDurableCalls).toHaveBeenCalledWith(definition, "", user.id);
+  });
+  it("双源关联显式绑定左右输入，保留去重、派生、质量门和排序", async () => {
+    services.listDataResourceOptions.mockResolvedValue({ assets: ["orders","ratings"].map(name => ({ name, value: name, nativeReadable: true })), connectorVersions: [] });
+    const nodes = [
+      { id:"start",type:"start" }, { id:"orders",type:"source",asset:"orders" }, { id:"ratings",type:"source",asset:"ratings" },
+      { id:"unique",type:"deduplicate",keys:["order_id"] }, { id:"valid",type:"filter",field:"status",value:"valid" },
+      { id:"joined",type:"join",leftFrom:"valid",rightFrom:"ratings",leftKeys:["vendor"],rightKeys:["vendor"] },
+      { id:"derived",type:"derive",derivedFields:[{name:"amount",formula:{operation:"multiply",leftField:"price",rightField:"qty"}}] },
+      { id:"quality",type:"quality_gate",maxNullRate:0.2 }, { id:"grouped",type:"aggregate",groupBy:["vendor"],metrics:[{name:"total",operation:"sum",field:"amount"}] },
+      { id:"sorted",type:"sort",sortBy:[{field:"total",direction:"desc"}] }, { id:"result",type:"sink",outputName:"totals" }, { id:"end",type:"end" },
+    ].map(node => ({ ...node, name: node.id }));
+    const edges = [["start","orders"],["start","ratings"],["orders","unique"],["unique","valid"],["joined","derived"],["derived","quality"],
+      ["quality","grouped"],["grouped","sorted"],["sorted","result"],["result","end"]].map(([from,to]) => ({from,to}));
+    const preview = await prepareAssistantTool(user, "createWorkflowDraft", { name:"对账", flowType:"data", nodes, edges }, context);
+    if (preview.kind !== "proposal" || preview.proposal.tool !== "createWorkflowDraft") throw new Error("缺少数据草稿");
+    const { definition } = preview.proposal.payload;
+    expect(definition.nodes).toHaveLength(12);
+    expect(definition.edges.filter(edge => edge.targetNodeId === "joined").map(edge => edge.sourceNodeId)).toEqual(["valid","ratings"]);
+    expect(definition.nodes.find(node => node.id === "joined")?.config).toMatchObject({ leftInputNodeId: "valid", rightInputNodeId: "ratings" });
+    services.query.mockResolvedValueOnce([[{ id:"orders", sampleJson:[{status:"Valid", internal:"内部订单"}] }]]);
+    await expect(prepareAssistantTool(user, "createWorkflowDraft", { name:"对账", flowType:"data", nodes, edges }, context))
+      .rejects.toThrow("含“Valid”，没有“valid”");
   });
   it("查询沿用登录身份和项目范围，仅返回简要信息以及已授权的入口", async () => {
     services.listWorkflowTasks.mockResolvedValue([

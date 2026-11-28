@@ -69,8 +69,9 @@ const maxChunkBytes = 450 * 1024;
 // In-task progress, recoverable rejection and preserved input: 1692.84 KiB raw / 524.02 KiB gzip.
 // Participant-route projection and shared canvas captions: about 1700 / 529.5 KiB.
 // Contextual assistant shortcuts and default Agent controls: 1707.76 / 532.39 KiB on Windows.
-const maxTotalBytes = 1_710 * 1024;
-const maxTotalGzipBytes = 534 * 1024;
+// UDF approval, multi-row samples and structured filter/formula controls: 1717.80 / 535.55 KiB.
+const maxTotalBytes = 1_720 * 1024;
+const maxTotalGzipBytes = 537 * 1024;
 // The assistant loads its Markdown parser only when a reply is displayed.
 const maxMarkdownBytes = 70 * 1024;
 const maxMarkdownGzipBytes = 28 * 1024;

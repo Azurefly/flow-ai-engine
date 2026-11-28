@@ -6,6 +6,7 @@ import { normalizeReferenceOperateConfig } from "./reference-operate-config";
 import { normalizeReferenceRouterConfig } from "./reference-router-config";
 import { readAggregateConfig } from "./dataflow-aggregate-config";
 import { validateDataflowFields } from "./dataflow-field-config";
+import { dataflowFilter, filterOperators } from "./dataflow-filter";
 import { dataflowReadLimit } from "./dataflow-read-limit";
 import { assertTaskFormSchema } from "./task-form";
 import { nodeNumberDraftError, parseNodeNumberDraft } from "./node-number-input";
@@ -1535,7 +1536,7 @@ export const FLOW_NODE_DEFINITIONS: Record<FlowNodeType, FlowNodeDefinition> = {
     label: "筛选",
     description: "按字段和值筛选样本行",
     flowTypes: ["data"],
-    defaultConfig: { filterField: "", filterValue: "" },
+    defaultConfig: { filterField: "", filterValue: "", operator: "equals", match: "all", additionalConditions: [] },
     fields: [
       {
         key: "filterField",
@@ -1544,12 +1545,16 @@ export const FLOW_NODE_DEFINITIONS: Record<FlowNodeType, FlowNodeDefinition> = {
         kind: "text",
         required: true,
       },
+      { key: "operator", label: "比较方式", kind: "select", help: "按所选方式比较字段值。", options: filterOperators },
       {
         key: "filterValue",
         label: "筛选值",
-        help: "填写要匹配的固定值，按文字比较；此处不解析动态数据引用。",
+        help: "大于、小于按数字比较。选择“有值”时可留空。",
         kind: "text",
       },
+      { key: "match", label: "条件组合", kind: "select", help: "组合首个条件和附加条件。",
+        options: [{ value: "all", label: "全部成立（AND）" }, { value: "any", label: "任一成立（OR）" }] },
+      { key: "additionalConditions", label: "附加条件", kind: "json", help: "按需添加更多筛选条件。" },
     ],
   },
   map: {
@@ -2613,7 +2618,7 @@ export function validateNodeConfig(type: FlowNodeType, config: NodeConfig) {
       assertString(config.assetId, "资源节点必须选择项目数据资源。");
       break;
     case "filter":
-      assertString(config.filterField, "筛选节点必须配置筛选字段。");
+      dataflowFilter(config);
       break;
     case "map":
       if (!Array.isArray(config.columns))

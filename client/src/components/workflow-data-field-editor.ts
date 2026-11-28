@@ -1,3 +1,5 @@
+import { filterOperators } from "@shared/dataflow-filter";
+
 type Profile = {
   label: string;
   initial: Record<string, unknown>;
@@ -9,6 +11,11 @@ type Profile = {
   }>;
 };
 export const DATA_FIELD_EDITOR_PROFILES: Record<string, Profile> = {
+  additionalConditions: {
+    label: "筛选条件",
+    initial: { field: "", operator: "equals", value: "" },
+    fields: [{ key: "field", label: "字段" }, { key: "operator", label: "比较方式", kind: "select", options: filterOperators }, { key: "value", label: "比较值" }],
+  },
   data_project: {
     label: "投影字段",
     initial: { source: "", target: "" },

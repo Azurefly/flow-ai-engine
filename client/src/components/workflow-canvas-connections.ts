@@ -1,6 +1,7 @@
 import {
   canConnectFlowNodeTypes,
   readOperateOutcomeMode,
+  readOperateOutcomes,
   type FlowType,
   type FlowNodeType,
   type NodeConfig,
@@ -23,7 +24,11 @@ export function canConnectCanvasNodes(
   flowType: FlowType
 ) {
   if (
-    (source.id === target.id && flowType === "data") ||
+    (source.id === target.id && (flowType === "data" || !(
+      source.data.kind === "condition" || source.data.kind === "router" ||
+      (source.data.kind === "operate" && readOperateOutcomes(source.data.config).length > 1) ||
+      (source.data.kind === "llm" && source.data.config.failureHandle)
+    ))) ||
     source.data.kind === "end" ||
     target.data.kind === "start"
   )

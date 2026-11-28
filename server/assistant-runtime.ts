@@ -167,6 +167,7 @@ const draftBehavior = [
   "会话已绑定项目时省略项目字段。状态流程包含业务状态时，从开始进入唯一初始 state，经办理后进入代表业务结果的最终 state，再连 end。例如开始 → 待审批 state → 审批 operate → 已审批 state → 结束。控制流程的并行审批用 parallel → 两个 operate 分支 → merge，前后各接开始和结束。",
   "数据流程选择 data。用 start 开始，再用 source 绑定本项目已有资产，至少有一个 end 或 output 终点。客户未给出可确定的源数据时先询问，禁止编造资产名或 ID。用户只要空白起止模板时可直接生成两个节点。",
   '数据节点额外字段直接写在各节点对象内。例：{"id":"orders","type":"source","name":"读订单","asset":"订单样本"}，{"id":"paid","type":"filter","name":"筛选","field":"status","operator":"equals","value":"paid"}，{"id":"totals","type":"aggregate","name":"汇总","groupBy":["region"],"metrics":[{"name":"total","operation":"sum","field":"amount"}]}。连线用 {"from":"orders","to":"paid"}。',
+  "保留退回次数、每个办理结果、并行汇合、子流程和每个数据来源。工具返回诊断时按提示修正，不能为绕过预检删减步骤或更改审批人。需要名单、子流程或资产字段时使用已授权的工作台查询。不要猜测实际业务枚举值。",
 ].join("\n");
 const workspaceBehavior = [
   "设计检查用 workflow.checkDraft；运行预检用 workflow.preflight；用 workflow.versions 选取真实版本后调用 workflow.compareVersions。",
@@ -255,6 +256,7 @@ export async function runAssistantTurn(
   }
   messages.push({ role: "user", content: text });
   const events: AssistantMessage[] = [{ role: "user", content: text }];
+  let draftAttempts = 0;
   let pending: Proposal | undefined;
   let question: string | undefined;
   let answer = "";
@@ -377,6 +379,7 @@ export async function runAssistantTurn(
             question = questionInput.parse(args).question;
             result = { awaitingCustomer: true };
           } else {
+            if (name === "createWorkflowDraft") draftAttempts++;
             const prepared = await dependencies.prepare(
               actor,
               name,
@@ -426,6 +429,18 @@ export async function runAssistantTurn(
   if (toolError && !pending && !question && !hasReadEvidence)
     return fail(`工具未完成操作。${toolError}`, "tool_rejected");
   if (!answer) return fail("模型没有返回可显示的回复，请重试。");
+  // Only decideAssistantProposal may report a completed write. A preview, a read
+  // result or an earlier conversation turn cannot acknowledge a new draft.
+  const requestsDraft = (message: string) =>
+    !/(?:如何|怎么|怎样|介绍|解释|查询|查找|统计|列出|how (?:to|do|can)|list|search)/i.test(message) &&
+    /(?:创建|新建|生成|搭建|建立).{0,50}(?:流程|草稿)|(?:creat|build|generat)\w*\s.{0,60}(?:workflow|draft)/i.test(message.replace(/\s+/g, " "));
+  const creationContext = draftAttempts > 0 || reference?.tool === "createWorkflowDraft" || requestsDraft(text) ||
+    (oldTask.status === "waiting_input" && session.messages.slice(-6).some(message => message.role === "user" && requestsDraft(message.content)));
+  const claimedCreation = /(?:已(?:经)?|成功|帮(?:你|您)).{0,16}(?:创(?:建|立)|新建|生成|保存|建好|建成|落库).{0,36}(?:流程|草稿)|(?:流程|草稿).{0,30}(?:创建成功|已.{0,8}(?:创建|保存|生成|建好|落库))|(?:created|saved)\s+(?:(?:the|a|your|new)\s+)*(?:workflow|draft)/i.test(answer.replace(/\s+/g, " "));
+  const claimsIdentity = /(?:流程|草稿|workflow|draft)\s*(?:ID|编号|标识)\s*[*：:\x60\s]*[A-Za-z0-9_-]{8,}|#\/flows\/workflow\/[\w-]+/i.test(answer);
+  const missingDraft = creationContext && allowed.has("createWorkflowDraft") && !question && !/[?？]\s*$/.test(answer);
+  if (!pending && (missingDraft || creationContext && (claimedCreation || claimsIdentity) || claimedCreation && !hasReadEvidence))
+    return fail("本轮没有生成可确认的流程草稿。请补充所需信息或重新生成，确认后会显示真实草稿入口。", "draft_unconfirmed");
   const task: ConversationTask = pending
     ? { status: "waiting_confirmation", pending }
     : question

@@ -35,7 +35,8 @@ export async function inspectRunParticipants(
   workflowId: string,
   definition: WorkflowDefinition,
   userId: number,
-  input: Record<string, unknown>
+  input: Record<string, unknown>,
+  checkAllStaticCandidates = false
 ) {
   const checks: ParticipantCheck[] = [];
   const diagnostics: WorkflowCompileDiagnostic[] = [];
@@ -153,7 +154,7 @@ export async function inspectRunParticipants(
       if (error && typeof error === "object" && "code" in error) throw error;
       const message =
         error instanceof Error ? error.message : "无法解析处理人。";
-      if (immediate.has(node.id)) {
+      if (immediate.has(node.id) || checkAllStaticCandidates) {
         add("blocked", message);
         diagnostics.push({
           code: "WF_PARTICIPANTS_UNAVAILABLE",

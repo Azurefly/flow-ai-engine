@@ -21,6 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import "./dataflow-run-inspection.css";
 import { canProbeDataSource, dataSourceCapability, dataSourceReadiness } from "@shared/data-source-capabilities";
 import {
+  builtinDataFunctionChoice,
   builtinDataFunctions,
   dataFunctionTypeLabel,
 } from "@shared/builtin-data-functions";
@@ -284,6 +285,13 @@ export default function DataResourceCenter({
       toast.success("标签保存已确认。");
     },
     onError: reportResourceFormError,
+  });
+  const updateUdf = trpc.data.updateUdf.useMutation({
+    onSuccess: (_, input) => {
+      invalidate();
+      if (currentView()) toast.success(input.status === "approved" ? "函数已审核启用。" : "函数已停用。");
+    },
+    onError: reportResourceError,
   });
   const createPlugin = trpc.data.createPlugin.useMutation({
     onSuccess: () => {
@@ -888,6 +896,21 @@ export default function DataResourceCenter({
                       <State value={udf.status} />
                     </td>
                     <td className="px-4 py-3 text-right">
+                      {canEdit && (udf.status === "approved" || !builtinDataFunctionChoice(udf).disabled) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="mr-2"
+                          disabled={updateUdf.isPending}
+                          aria-label={`${udf.status === "approved" ? "停用" : "审核启用"}函数 ${udf.name}`}
+                          onClick={() => updateUdf.mutate({
+                            projectId, udfId: udf.id, status: udf.status === "approved" ? "disabled" : "approved",
+                          })}
+                        >
+                          {udf.status === "approved" ? "停用" : "审核启用"}
+                        </Button>
+                      )}
                       <DeleteButton
                         actionLabel="删除函数"
                         resourceName={udf.name}
