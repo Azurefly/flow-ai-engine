@@ -198,11 +198,28 @@ async function verify(page) {
     assert(!(await page.locator("body").innerText()).includes(flow.name));
     await expect(page.locator("[data-aiflow-workflow-library]")).toHaveCount(0);
   };
-  const restore = async () => {
+  const restore = async flow => {
     await grant();
-    await blocked
-      .getByRole("button", { name: "重新检查流程权限", exact: true })
-      .click();
+    // The authorization write and the browser's read must observe an effective grant.
+    await expect.poll(async () => {
+      const access = await viewer("workflow.access", { id: flow.id });
+      return has(access, "workflow:view") && has(access, "workflow:edit");
+    }, { timeout: 16000 }).toBe(true);
+    const reload = blocked.getByRole("button", { name: "重新检查流程权限", exact: true });
+    // Docker Desktop can move the isolated database clock back between the API
+    // read and the click. Retry only when the browser itself received a denial.
+    await expect.poll(async () => {
+      if (!(await reload.isVisible())) return true;
+      const response = page.waitForResponse(row =>
+        row.url().includes("workflow.access") && row.request().method() === "GET"
+      );
+      await reload.click();
+      const reply = await response;
+      const names = decodeURIComponent(new URL(reply.url()).pathname.split("/api/trpc/")[1]).split(",");
+      const payload = await reply.json();
+      const access = (Array.isArray(payload) ? payload[names.indexOf("workflow.access")] : payload)?.result?.data?.json;
+      return access?.exists === true && has(access, "workflow:view");
+    }, { timeout: 20000 }).toBe(true);
   };
   for (const flow of fixture.workflows) {
     const server = await viewer("workflow.get", { id: flow.id });
@@ -262,7 +279,7 @@ async function verify(page) {
       };
       await page.route("**/api/trpc/**", fail);
       await refresh(page, false);
-      await expect(blocked).toContainText("暂时无法确认流程访问权限");
+      await expect(blocked).toContainText("暂时无法读取流程内容");
       await expect(blocked).toContainText("未保存修改已保留");
       await expect(page.locator("[data-workflow-editor]")).toHaveCount(0);
       assert(!(await page.locator("body").innerText()).includes(flow.name));
@@ -358,7 +375,7 @@ async function verify(page) {
           true
         );
       }
-      await restore();
+      await restore(flow);
       await page.locator("[data-workflow-editor]").waitFor();
       await select(middle.id);
       await expect(field).toHaveValue(draft);
@@ -433,7 +450,7 @@ async function verify(page) {
       await expect(
         page.locator("[data-aiflow-process-detail-page]")
       ).toHaveCount(0);
-      await restore();
+      await restore(flow);
       await page.locator("[data-aiflow-process-detail-page]").waitFor();
       if (flow.flowType === "control") {
         await grant("operator");
@@ -462,7 +479,9 @@ async function verify(page) {
         await page.goto(
           base + "#/runs/monitor/" + flow.id + "/" + started.runId
         );
-        await expect(page.getByLabel(flow.name, { exact: true })).toBeVisible();
+        const runPage = page.locator("[data-run-instance-page]");
+        const runTitle = runPage.getByText(flow.name, { exact: true });
+        await expect(runTitle).toBeVisible();
         await page
           .getByRole("button", { name: "终止运行", exact: true })
           .click();
@@ -478,16 +497,14 @@ async function verify(page) {
         await refresh(page);
         await retained(flow);
         await expect(control).toHaveCount(0);
-        await expect(page.getByLabel(flow.name, { exact: true })).toHaveCount(
-          0
-        );
+        await expect(runPage).toHaveCount(0);
         assert.equal(
           (await owner("workflow.runDetail", { runId: started.runId })).status,
           "waiting"
         );
         await grant("operator");
-        await restore();
-        await expect(page.getByLabel(flow.name, { exact: true })).toBeVisible();
+        await restore(flow);
+        await expect(runTitle).toBeVisible();
         await expect(control).toBeVisible();
         await expect(
           control.getByRole("textbox", { name: "终止原因", exact: true })

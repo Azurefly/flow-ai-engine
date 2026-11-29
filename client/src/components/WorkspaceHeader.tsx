@@ -42,7 +42,7 @@ export function WorkspaceHeader({
   onSearch: () => void;
   assistant?: React.ReactNode;
   onNavigate: (section: WorkspaceSection) => void;
-  onLogout: () => void;
+  onLogout: (restoreFocusTo: HTMLButtonElement | null) => void;
   mobileOpen: boolean;
   onOpenMobile: () => void;
 }) {
@@ -50,6 +50,7 @@ export function WorkspaceHeader({
   const role = user.role === "admin" ? "系统管理员" : "成员";
   const navRef = React.useRef<HTMLElement>(null);
   const indicatorRef = React.useRef<HTMLSpanElement>(null);
+  const accountMenuRef = React.useRef<HTMLButtonElement>(null);
   React.useLayoutEffect(() => {
     const strip = navRef.current;
     const indicator = indicatorRef.current;
@@ -167,6 +168,7 @@ export function WorkspaceHeader({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
+                ref={accountMenuRef}
                 data-workspace-account-trigger
                 variant="ghost"
                 size="icon"
@@ -188,7 +190,7 @@ export function WorkspaceHeader({
                 </span>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
-              <DropdownMenuItem data-aiflow-logout onSelect={onLogout}>
+              <DropdownMenuItem data-aiflow-logout onSelect={() => onLogout(accountMenuRef.current)}>
                 <LogOut size={16} />
                 退出登录
               </DropdownMenuItem>

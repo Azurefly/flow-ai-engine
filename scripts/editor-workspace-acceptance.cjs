@@ -285,7 +285,7 @@ async function poll(description, read, accept) {
       );
       assert.equal(await page.evaluate(() => scrollY), scrollBefore);
       await expect(
-        page.getByRole("button", { name: "保存画布", exact: true })
+        page.getByRole("button", { name: "保存草稿", exact: true })
       ).toBeInViewport();
       await page
         .getByRole("button", { name: "最大化面板", exact: true })
@@ -400,18 +400,15 @@ async function poll(description, read, accept) {
         await page.getByLabel("节点名称", { exact: true }).fill(name);
         const commandBar = page.locator("[data-editor-command-bar]");
         await expect(commandBar).toBeInViewport();
+        await expect.poll(() => page.evaluate(() => {
+          const bar = document.querySelector("[data-editor-command-bar]").getBoundingClientRect();
+          const heading = document.querySelector("[data-workflow-inspector-heading]").getBoundingClientRect();
+          return heading.top - bar.bottom;
+        })).toBeGreaterThanOrEqual(-1);
         const mobile = await page.evaluate(() => {
-          const bar = document
-            .querySelector("[data-editor-command-bar]")
-            .getBoundingClientRect();
-          const heading = document
-            .querySelector("[data-workflow-inspector-heading]")
-            .getBoundingClientRect();
           return {
             horizontalOverflow:
               document.documentElement.scrollWidth > innerWidth + 1,
-            headingTop: heading.top,
-            commandBottom: bar.bottom,
             buttons: [
               ...document.querySelectorAll(
                 "[data-editor-primary-actions] > button"
@@ -425,10 +422,6 @@ async function poll(description, read, accept) {
         });
         assert.equal(mobile.horizontalOverflow, false, JSON.stringify(mobile));
         assert(
-          mobile.headingTop >= mobile.commandBottom - 1,
-          JSON.stringify(mobile)
-        );
-        assert(
           mobile.buttons.every(
             button =>
               button.width >= 43 && button.height >= 44 && !button.overflow
@@ -436,7 +429,7 @@ async function poll(description, read, accept) {
           JSON.stringify(mobile)
         );
         await page
-          .getByRole("button", { name: "保存画布", exact: true })
+          .getByRole("button", { name: "保存草稿", exact: true })
           .click();
         await poll(
           "mobile node saved",
@@ -444,7 +437,7 @@ async function poll(description, read, accept) {
           node => node.name === name
         );
         await expect(
-          page.getByRole("button", { name: "保存画布", exact: true })
+          page.getByRole("button", { name: "保存草稿", exact: true })
         ).toBeDisabled();
         await page
           .getByRole("button", { name: "返回画布", exact: true })
@@ -476,7 +469,8 @@ async function poll(description, read, accept) {
     });
     await page.setViewportSize({ width: 1440, height: 1000 });
     await openEditor(data);
-    await page.getByRole("button", { name: "预检流程", exact: true }).click();
+    await page.getByRole("button", { name: "更多操作", exact: true }).click();
+    await page.getByRole("menuitem", { name: "预检流程", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "发布", exact: true })
     ).toBeEnabled();

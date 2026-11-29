@@ -177,6 +177,9 @@ export default defineConfig(({ command }) => {
           // Low-frequency management dialogs stay lazy and share repeated UI code.
           manualChunks(id) {
             const modulePath = id.replace(/\\/g, "/");
+            // Keep conversion failures inside the dialog boundary, independent of the canvas.
+            if (modulePath.endsWith("/components/DataflowConfigConversionDialog.tsx"))
+              return "dataflow-config-conversion";
             if (modulePath.endsWith("/components/AssistantReplyMarkdown.tsx") ||
                 modulePath.includes("/node_modules/markdown-to-jsx/"))
               return "assistant-markdown";

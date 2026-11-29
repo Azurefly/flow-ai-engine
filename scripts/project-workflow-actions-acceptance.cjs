@@ -1,5 +1,6 @@
 const { acceptanceTarget } = require("./acceptance-target.cjs");
 const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const { requestLogout } = require("./workspace-acceptance-controls.cjs");
 const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
@@ -263,7 +264,8 @@ async function poll(description, read, accept, timeout = 20000) {
       serverAndUIAgree: true,
     });
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: /退出/ }).click();
+    await requestLogout(page);
+    await expect(page.getByLabel("密码", { exact: true })).toBeVisible();
     await remote({ action: "prepare_project_actions", fixture, login });
     await viewer("auth.login", memberLogin, true);
     await loginUI(memberLogin);

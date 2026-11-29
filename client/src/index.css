@@ -1309,16 +1309,6 @@ h2 {
   padding: 16px;
   box-shadow: var(--aiflow-surface-shadow-raised);
 }
-@media (min-width: 1024px) {
-  [data-aiflow-system-config] {
-    --settings-side-nav: calc(
-      var(--aiflow-subnav-width) + var(--aiflow-section-gap)
-    );
-  }
-  [data-aiflow-system-config][data-config-navigation-collapsed="true"] {
-    --settings-side-nav: 76px;
-  }
-}
 /* Desktop shell follows the reviewed navigation and action hierarchy. */
 [data-aiflow-console] {
   --workspace-rail: 0px;

@@ -502,9 +502,7 @@ async function poll(description, read, accept) {
     await readerPage
       .getByRole("button", { name: "登录流程引擎", exact: true })
       .click();
-    await readerPage
-      .locator('input[type="password"]')
-      .waitFor({ state: "hidden" });
+    await readerPage.locator("[data-workspace-header]").waitFor();
     await readerPage.goto(`${base}#/flows/workflow/${data.id}/editor`);
     await readerPage.locator("[data-workflow-editor]").waitFor();
     await readerPage.getByTitle("更多操作", { exact: true }).click();
@@ -530,16 +528,21 @@ async function poll(description, read, accept) {
       viewport: { width: 1440, height: 1000 },
       serviceWorkers: "block",
     });
-    await faultContext.route("**/*", route =>
-      route.request().url().startsWith(base) &&
-      !/\/DataflowConfigConversionDialog-[^/]+\.js/.test(route.request().url())
-        ? route.continue()
-        : route.abort()
-    );
+    let blockedDialogModule = false;
+    await faultContext.route("**/*", route => {
+      if (!route.request().url().startsWith(base)) return route.abort();
+      const asset = new URL(route.request().url()).pathname;
+      if (/\/dataflow-config-conversion-[\w-]+\.js$/.test(asset)) {
+        blockedDialogModule = true;
+        return route.abort();
+      }
+      return route.continue();
+    });
     const faultPage = await faultContext.newPage();
     faultPage.setDefaultTimeout(20000);
     await faultPage.goto(`${base}#/flows/workflow/${conflict.id}/editor`);
     await faultPage.locator("[data-workflow-editor]").waitFor();
+    assert.equal(blockedDialogModule, false, "Editor should not load conversion until requested");
     await faultPage.locator('.react-flow__node[data-id="agg"]').click();
     await faultPage
       .getByLabel("节点名称", { exact: true })
@@ -548,6 +551,7 @@ async function poll(description, read, accept) {
     await faultPage
       .getByRole("menuitem", { name: "检查存量数据配置", exact: true })
       .click();
+    await expect.poll(() => blockedDialogModule).toBe(true);
     const faultDialog = faultPage.getByRole("dialog", {
       name: "配置检查未能加载",
       exact: true,

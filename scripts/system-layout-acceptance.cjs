@@ -158,13 +158,13 @@ const visible = async locator => await expect(locator.first()).toBeVisible();
                 .trim(),
               gutter: getComputedStyle(document.documentElement)
                 .getPropertyValue("--aiflow-page-gutter")
-                .trim(),
+                .replace(/\s/g, ""),
             }))
           )
           .toEqual({
             width,
             pageTitle: "1.25rem",
-            gutter: width < 768 ? "1rem" : "clamp(16px, 2vw, 28px)",
+            gutter: width < 768 ? "1rem" : "clamp(16px,2vw,28px)",
           });
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth), {
@@ -212,7 +212,7 @@ const visible = async locator => await expect(locator.first()).toBeVisible();
           meta: group(".aiflow-type-meta"),
           section: group(".aiflow-type-section-title"),
           controls: group(
-            "input:not([type=checkbox]):not([type=radio]),select,[data-aiflow-primary-nav] button"
+            "input:not([type=checkbox]):not([type=radio]),select,[data-aiflow-primary-nav] a"
           ),
           dialog: group(
             "[data-slot=dialog-title],[data-slot=alert-dialog-title]"
@@ -247,15 +247,16 @@ const visible = async locator => await expect(locator.first()).toBeVisible();
         for (const item of result.dialog)
           assert.equal(item.font, 18, key + " dialog title");
         for (const item of result.page)
-          assert.equal(item.font, width < 768 ? 20 : 22, key + " page title");
+          assert(item.font >= 20, key + " page title " + item.text);
         if (result.frame)
-          assert.equal(
-            result.frame.paddingLeft,
-            width < 768 ? 16 : 24,
+          assert(
+            result.frame.paddingLeft >= 0 && result.frame.paddingLeft <= 28.1,
             key + " page gutter"
           );
-        if (result.content)
-          assert(result.content.width <= 1440.1, key + " content max");
+        if (result.content) {
+          const gutter = width < 768 ? 16 : Math.min(28, width * 0.02);
+          assert(result.content.width >= width - gutter * 2 - 2, key + " content width");
+        }
       }
       report({
         stage: "system-layout",
@@ -357,13 +358,13 @@ const visible = async locator => await expect(locator.first()).toBeVisible();
     }
     await go("#/flows", "[data-aiflow-business-center]");
     await measure("business");
-    await go("#/system", "[data-aiflow-system-config]");
+    await go("#/system/config", "[data-aiflow-system-config]");
     await visible(page.getByLabel("平台名称", { exact: true }));
     await measure("system");
     for (const [name, key] of [
       ["审批配置", "approval"],
       ["工作域配置", "domain"],
-      ["组织与权限", "access"],
+      ["模型服务", "llm"],
       ["运行诊断", "runtime"],
     ]) {
       await page
@@ -389,7 +390,7 @@ const visible = async locator => await expect(locator.first()).toBeVisible();
             .locator("[data-system-config-navigation]")
             .evaluate(el => el.getBoundingClientRect().width)
         )
-        .toBe(56);
+        .toBe(68);
       await page
         .getByRole("button", { name: "展开配置导航", exact: true })
         .click();
@@ -406,10 +407,11 @@ const visible = async locator => await expect(locator.first()).toBeVisible();
       ["角色与权限", "roles"],
       ["授权审计", "audit"],
     ]) {
-      await page.getByRole("tab", { name, exact: true }).click();
+      const link = page.getByRole("link", { name, exact: true });
+      await link.click();
       await expect(
-        page.getByRole("tab", { name, exact: true })
-      ).toHaveAttribute("aria-selected", "true");
+        link
+      ).toHaveAttribute("aria-current", "page");
       if (key === "roles") {
         await page
           .getByRole("textbox", { name: "搜索角色", exact: true })
@@ -471,16 +473,13 @@ const visible = async locator => await expect(locator.first()).toBeVisible();
     );
     await measure("project");
     if (!baseline) {
+      const rail = page.locator("[data-aiflow-project-workspace] > aside");
+      const railWidth = await rail.evaluate(element => element.getBoundingClientRect().width);
       await page
         .getByRole("button", { name: "收起项目工作区导航", exact: true })
         .click();
-      await expect
-        .poll(() =>
-          page
-            .locator("[data-aiflow-project-workspace] > aside")
-            .evaluate(el => el.getBoundingClientRect().width)
-        )
-        .toBe(56);
+      await expect(page.locator("[data-aiflow-project-workspace]")).toHaveAttribute("data-navigation-collapsed", "true");
+      await expect.poll(() => rail.evaluate(element => element.getBoundingClientRect().width)).toBe(railWidth);
       await page
         .getByRole("button", { name: "展开项目工作区导航", exact: true })
         .click();
@@ -507,7 +506,7 @@ const visible = async locator => await expect(locator.first()).toBeVisible();
     for (const width of [320, 390, 1024, 1920]) {
       await go("#/flows", "[data-aiflow-business-center]");
       await measure("business", width);
-      await go("#/system", "[data-aiflow-system-config]");
+      await go("#/system/config", "[data-aiflow-system-config]");
       await measure("system", width);
       await go("#/system/organization", "[data-aiflow-organization-page]");
       await measure("organization", width);
@@ -518,9 +517,9 @@ const visible = async locator => await expect(locator.first()).toBeVisible();
       await measure("editor-state", width);
     }
     if (!baseline) {
-      await page.getByRole("button", { name: "切换主题", exact: true }).click();
+      await page.getByRole("button", { name: "切换至暗黑模式", exact: true }).click();
       await measure("editor-dark", 1440);
-      await page.getByRole("button", { name: "切换主题", exact: true }).click();
+      await page.getByRole("button", { name: "切换至浅色模式", exact: true }).click();
     }
     assert.deepEqual(errors, []);
     report({

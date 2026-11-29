@@ -460,7 +460,7 @@ async function poll(description, read, accept) {
     await panel.waitFor();
     const configTab = panel.getByRole("tab", { name: "节点配置", exact: true });
     if (await configTab.count()) await configTab.click();
-    const resourceSelect = panel.getByRole("combobox", { name: /资源/ });
+    const resourceSelect = panel.getByRole("combobox", { name: /^\*?\s*资源/ });
     await expect(resourceSelect).toHaveValue(originalAssetId);
     await expect(
       resourceSelect.locator(`option[value="${originalAssetId}"]`)
@@ -557,10 +557,10 @@ async function poll(description, read, accept) {
       await dialog.getByLabel("数据源类型", { exact: true }).selectOption(type);
       await expect(dialog.getByRole("note")).toContainText(
         type === "api"
-          ? "尚不支持"
+          ? "登记受管端点及版本"
           : type === "jdbc"
             ? "mysql://"
-            : "未提供文件上传"
+            : "上传 UTF-8 CSV"
       );
     }
     for (const width of [320, 390, 1024, 1920]) {

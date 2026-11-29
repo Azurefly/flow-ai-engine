@@ -400,6 +400,10 @@ export function IamCenter({
               role={roleEditor.role}
               onClose={() => setRoleEditor(null)}
               onSaved={async code => {
+                if (roleEditor.mode === "delete") {
+                  setRoleDetailOpen(false);
+                  setSelectedRoleId(null);
+                }
                 await Promise.all([
                   refreshRoleQueries(),
                   utils.workflow.customRoles.invalidate(),

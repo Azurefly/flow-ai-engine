@@ -1,5 +1,6 @@
 const { acceptanceTarget } = require("./acceptance-target.cjs");
 const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const { accountMenu, requestLogout } = require("./workspace-acceptance-controls.cjs");
 const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
@@ -259,7 +260,7 @@ function executable() {
         await target.getByLabel("密码", { exact: true }).fill(credentials.password);
         await target.getByRole("button", { name: "登录流程引擎", exact: true }).click();
         await target.locator('input[type="password"]').waitFor({ state: "hidden" });
-        await target.getByRole("button", { name: "退出", exact: true }).waitFor();
+        await accountMenu(target).waitFor();
         await target.goto(monitorUrl, { waitUntil: "domcontentloaded" });
         try { await target.locator("[data-run-detail-panel]").waitFor(); }
         catch (error) {
@@ -446,7 +447,14 @@ function executable() {
       await page.locator("[data-workflow-inspector]").waitFor();
       const inspector = page.locator("[data-workflow-inspector]");
       const tablist = inspector.getByRole("tablist");
-      if (verifyUpdated) {
+      if (verifyUpdated && workflow.flowType === "data") {
+        await expect(tablist).toHaveCount(0);
+        const resource = inspector.getByRole("combobox").filter({
+          has: page.getByRole("option", { name: /^界面验收订单/ }),
+        });
+        await expect(resource).toBeVisible();
+        await expect(inspector.getByLabel("读取行数上限", { exact: true })).toHaveValue("10");
+      } else if (verifyUpdated) {
         assert.equal(
           await inspector
             .getByRole("button", { name: "预览候选人", exact: true })
@@ -459,17 +467,15 @@ function executable() {
         await page.keyboard.press("End");
         assert.equal(
           await tablist.getByRole("tab", { selected: true }).innerText(),
-          workflow.flowType === "data" ? "节点配置" : "高级配置"
+          "高级配置"
         );
         await page.keyboard.press("Home");
-        if (workflow.flowType !== "data") {
-          await page.keyboard.press("ArrowRight");
-          assert.equal(
-            await tablist.getByRole("tab", { selected: true }).innerText(),
-            "处理人"
-          );
-          await page.keyboard.press("ArrowLeft");
-        }
+        await page.keyboard.press("ArrowRight");
+        assert.equal(
+          await tablist.getByRole("tab", { selected: true }).innerText(),
+          "处理人"
+        );
+        await page.keyboard.press("ArrowLeft");
         assert.equal(
           await inspector.getByRole("tabpanel").getAttribute("aria-labelledby"),
           await tablist.getByRole("tab", { selected: true }).getAttribute("id")
@@ -831,7 +837,7 @@ function executable() {
         .waitFor();
       assert.equal(
         await page.getByText("账号内置：管理员", { exact: true }).count(),
-        7
+        8
       );
     }
     await page.screenshot({
@@ -845,10 +851,11 @@ function executable() {
         errors,
       })
     );
-    await page.getByRole("button", { name: "新增账号", exact: true }).click();
-    await page
-      .getByRole("menuitem", { name: "新增单个账号", exact: true })
-      .click();
+    const userPermissions = page.getByRole("dialog", { name: "用户权限与来源", exact: true });
+    await expect(userPermissions).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(userPermissions).toBeHidden();
+    await page.getByRole("button", { name: "新增用户", exact: true }).click();
     await page.getByRole("dialog").waitFor();
     await page.screenshot({
       path: path.join(directory, "create-account.png"),
@@ -1063,7 +1070,7 @@ function executable() {
     if (verifySources) {
       await remote({ action: "grant_identity", fixture });
       await page.setViewportSize({ width: 1440, height: 1000 });
-      await page.getByRole("button", { name: "退出", exact: true }).click();
+      await requestLogout(page);
       await page
         .getByLabel("用户名", { exact: true })
         .fill(memberLogin.username);
@@ -1073,7 +1080,7 @@ function executable() {
         .click();
       await page.goto(`${base}#/system/config`, { waitUntil: "domcontentloaded" });
       await page
-        .getByRole("button", { name: "新增账号", exact: true })
+        .getByRole("button", { name: "新增用户", exact: true })
         .waitFor();
       assert(page.url().endsWith("#/system/identity"));
       await page
@@ -1091,7 +1098,9 @@ function executable() {
         path: path.join(directory, "delegated-identity-manager.png"),
         fullPage: true,
       });
-      await page.getByRole("button", { name: "组织架构", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await expect(userPermissions).toBeHidden();
+      await page.getByRole("link", { name: "组织架构", exact: true }).click();
       await page
         .getByRole("heading", { name: "组织架构管理", exact: true })
         .waitFor();
@@ -1113,7 +1122,7 @@ function executable() {
       );
       assert.equal(
         await page
-          .getByRole("button", { name: "新增账号", exact: true })
+          .getByRole("button", { name: "新增用户", exact: true })
           .count(),
         0
       );

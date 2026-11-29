@@ -163,17 +163,17 @@ const readFlow = flow => owner("workflow.get", { id: flow.id });
     await expect(
       page.getByRole("heading", { name: "业务中心", exact: true })
     ).toBeVisible();
-    const nav = page.getByRole("tablist", {
-      name: "流程工作台主导航",
+    const nav = page.getByRole("navigation", {
+      name: "工作空间主导航",
       exact: true,
     });
     const bounds = await nav.boundingBox();
     const panel = await page.locator("#aiflow-console-panel").boundingBox();
     assert(
-      bounds.x < 24 &&
-        bounds.width >= 180 &&
-        bounds.height >= 700 &&
-        panel.x >= bounds.x + bounds.width
+      bounds.width > bounds.height && bounds.height > 0 &&
+        bounds.y + bounds.height <= panel.y + 1 &&
+        panel.width >= (await page.evaluate(() => innerWidth)) - 2,
+      JSON.stringify({ bounds, panel })
     );
     assert.equal(searches.length, 0);
     await page.screenshot({
@@ -235,6 +235,7 @@ const readFlow = flow => owner("workflow.get", { id: flow.id });
         name: "高亮节点关联",
         exact: true,
       });
+      await page.getByRole("button", { name: "定位与显示", exact: true }).click();
       await highlight.click();
       await expect(highlight).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator("[data-workflow-neighborhood]")).toContainText(
@@ -261,7 +262,7 @@ const readFlow = flow => owner("workflow.get", { id: flow.id });
         page.getByRole("button", { name: /^保存草稿$/ })
       ).toBeEnabled();
       const element = await nodeName.elementHandle();
-      await page.getByRole("button", { name: "切换主题", exact: true }).click();
+      await page.getByRole("button", { name: /^切换至(?:浅色|暗黑)模式$/ }).click();
       await sleep(600);
       assert(await element.evaluate(element => element.isConnected));
       await expect(nodeName).toHaveValue(draft);
@@ -280,6 +281,8 @@ const readFlow = flow => owner("workflow.get", { id: flow.id });
       await expect(
         page.getByRole("button", { name: /^保存草稿$/ })
       ).toBeDisabled();
+      if (!(await highlight.isVisible()))
+        await page.getByRole("button", { name: "定位与显示", exact: true }).click();
       await highlight.click();
       await expect(page.locator("[data-workflow-neighborhood]")).toHaveCount(0);
       assert.deepEqual((await readFlow(flow)).definition, before.definition);
@@ -300,7 +303,7 @@ const readFlow = flow => owner("workflow.get", { id: flow.id });
     const userRow = page
       .locator("[data-iam-user-row]")
       .filter({ hasText: login.username });
-    await userRow.locator("button[aria-pressed]").click();
+    await userRow.getByRole("button", { name: /^查看用户权限/ }).click();
     const userSummary = page.locator("[data-access-relationship]");
     await expect(userSummary).toBeVisible();
     await userSummary.getByRole("button", { name: /定位有效权限/ }).click();
@@ -309,15 +312,16 @@ const readFlow = flow => owner("workflow.get", { id: flow.id });
         document.activeElement.hasAttribute("data-access-details-target")
       )
     );
+    await page.keyboard.press("Escape");
+    await expect(userSummary).toBeHidden();
     await page.getByRole("link", { name: "角色与权限", exact: true }).click();
-    const roleSummary = page.locator("[data-access-relationship]");
-    await expect(roleSummary).toBeVisible();
-    await roleSummary.getByRole("button", { name: /定位权限清单/ }).click();
-    assert(
-      await page.evaluate(() =>
-        document.activeElement.hasAttribute("data-access-details-target")
-      )
-    );
+    await page.locator("[data-iam-role-row]").first().getByRole("cell").first().getByRole("button").click();
+    const roleDetails = page.getByRole("dialog");
+    await expect(roleDetails.getByRole("heading", { name: /^权限清单/ })).toBeVisible();
+    await roleDetails.getByRole("button", { name: /直接绑定/ }).click();
+    await expect(roleDetails.getByRole("tab", { name: /^直接成员/ })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Escape");
+    await expect(roleDetails).toBeHidden();
     report({
       stage: "workspace-authorization",
       userAndRoleRelationships: true,
@@ -359,7 +363,7 @@ const readFlow = flow => owner("workflow.get", { id: flow.id });
       ).toBeFocused();
     }
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.getByRole("button", { name: "切换主题", exact: true }).click();
+    await page.getByRole("button", { name: /^切换至(?:浅色|暗黑)模式$/ }).click();
     const reducedMotion = await page.evaluate(async () => {
       // Near-zero CSS transitions finish on the next rendering frame; querying
       // immediately after a theme update counts pending 0.01ms transitions.
@@ -379,14 +383,13 @@ const readFlow = flow => owner("workflow.get", { id: flow.id });
     });
     assert.equal(reducedMotion.enabled, true);
     assert.equal(reducedMotion.longAnimations, 0);
-    const activeTab = nav.getByRole("tab", { selected: true });
-    await activeTab.focus();
-    await page.keyboard.press("ArrowUp");
-    assert(
-      await page.evaluate(
-        () => document.activeElement.getAttribute("role") === "tab"
-      )
-    );
+    const links = nav.getByRole("link");
+    await links.first().focus();
+    await page.keyboard.press("Tab");
+    await expect(links.nth(1)).toBeFocused();
+    const route = await links.nth(1).getAttribute("href");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => new URL(page.url()).hash).toBe(route);
     report({
       stage: "workspace-responsive-motion",
       widths: [320, 390, 1024, 1440],

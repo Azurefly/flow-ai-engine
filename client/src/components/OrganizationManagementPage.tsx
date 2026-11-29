@@ -669,9 +669,9 @@ export default function OrganizationManagementPage({
               data-org-membership-note=""
               className="mt-4 rounded-lg border border-border bg-card p-3"
             >
-              <p className="aiflow-type-section-title font-semibold text-foreground">
+              <h3 className="aiflow-type-section-title font-semibold text-foreground">
                 账号归属提示
-              </p>
+              </h3>
               <p className={"aiflow-type-body mt-1 " + mutedToneClass}>
                 未分配部门账号：{unassignedActiveUserCount}{" "}
                 个。成员可属于多个部门，唯一主部门用于直属上级解析。

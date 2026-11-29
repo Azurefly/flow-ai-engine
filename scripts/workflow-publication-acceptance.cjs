@@ -1,5 +1,6 @@
 const { acceptanceTarget } = require("./acceptance-target.cjs");
 const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const { openEditorNotice } = require("./workspace-acceptance-controls.cjs");
 const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
@@ -292,6 +293,7 @@ async function verifyPublication(page) {
           page.getByRole("button", { name: "发布新版本", exact: true })
         ).toBeDisabled();
       }
+      await openEditorNotice(page.locator("[data-editor-publication-details]"));
       await page
         .getByRole("button", { name: "取消发布后编辑草稿", exact: true })
         .click();
@@ -402,7 +404,7 @@ async function verifyPublication(page) {
       }
       await approve(latest);
       if (await gate().isVisible())
-        await gate()
+        await (await openEditorNotice(gate()))
           .getByRole("button", { name: "重新读取权限与规则", exact: true })
           .click();
       await expect(
@@ -450,6 +452,7 @@ async function verifyPublication(page) {
     const seen = new Promise(resolve => {
       holdSeen = resolve;
     });
+    await openEditorNotice(page.locator("[data-editor-publication-details]"));
     await page
       .getByRole("button", { name: "取消发布后编辑草稿", exact: true })
       .click();
@@ -541,7 +544,7 @@ async function verifyPublication(page) {
     });
     await expect(gate()).toBeVisible();
     failPolicy = true;
-    await gate()
+    await (await openEditorNotice(gate()))
       .getByRole("button", { name: "重新读取权限与规则", exact: true })
       .click();
     await expect(gate()).toContainText("暂不可用");
@@ -551,7 +554,7 @@ async function verifyPublication(page) {
     await field.fill(externalName);
     await expect(saveButton()).toBeDisabled();
     failPolicy = false;
-    await gate()
+    await (await openEditorNotice(gate()))
       .getByRole("button", { name: "重新读取权限与规则", exact: true })
       .click();
     if (required) await expect(gate()).toContainText("业务管理员复核");
@@ -685,7 +688,8 @@ async function verifyPublication(page) {
       const original = await field.inputValue(),
         draft = original + "_待保存_" + tag;
       await field.fill(draft);
-      await page
+        await openEditorNotice(page.locator("[data-editor-publication-details]"));
+        await page
         .getByRole("button", { name: "取消发布后编辑草稿", exact: true })
         .click();
       const dialog = page.getByRole("dialog", {

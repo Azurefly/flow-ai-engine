@@ -1,5 +1,6 @@
 const { acceptanceTarget } = require("./acceptance-target.cjs");
 const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const { requestLogout } = require("./workspace-acceptance-controls.cjs");
 const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
@@ -402,7 +403,9 @@ function assertAllSucceeded(results, label) {
     await expect(dialog.getByLabel(/用户名/)).toBeDisabled();
     await expect(dialog.getByLabel("显示名称", { exact: true })).toBeDisabled();
     await expect(dialog.getByLabel(/初始密码/)).toBeDisabled();
-    await expect(dialog.locator("select")).toBeDisabled();
+    const accountSelects = dialog.getByRole("combobox");
+    await expect(accountSelects).toHaveCount(2);
+    for (const select of await accountSelects.all()) await expect(select).toBeDisabled();
     await expect(
       dialog.getByRole("button", { name: "关闭", exact: true })
     ).toBeDisabled();
@@ -435,7 +438,7 @@ function assertAllSucceeded(results, label) {
       correctedUsernameCreated: true,
     });
 
-    await page.locator("[data-aiflow-logout]").click();
+    await requestLogout(page);
     await page.getByLabel("密码", { exact: true }).waitFor();
     await loginPage(memberLogin);
     dialog = await openCreation();

@@ -37,6 +37,7 @@ let changedRole = false,
   actorDisabled = false,
   actorVersion = 1;
 let failAudit = false;
+let auditDeadlocks = 0;
 let disabled = false,
   duplicate = false,
   organization = false,
@@ -111,8 +112,13 @@ beforeAll(async () => {
       return [duplicate ? [{ id: "existing" }] : []];
     if (sql.includes("SELECT id FROM organization_unit_role"))
       return [organization ? [{ id: "organization" }] : []];
-    if (sql.startsWith("INSERT INTO authorization_audit_log") && failAudit)
-      throw new Error("audit failed");
+    if (sql.startsWith("INSERT INTO authorization_audit_log")) {
+      if (auditDeadlocks > 0) {
+        auditDeadlocks--;
+        throw Object.assign(new Error("deadlock"), { code: "ER_LOCK_DEADLOCK" });
+      }
+      if (failAudit) throw new Error("audit failed");
+    }
     if (sql.startsWith("INSERT INTO iam_role")) return [{ insertId: 31 }];
     if (sql.startsWith("INSERT INTO role_assignment") && failInsert)
       throw new Error("write failed");
@@ -129,6 +135,7 @@ beforeEach(() => {
   isSystem = false;
   failInsert = false;
   failAudit = false;
+  auditDeadlocks = 0;
   changedRole = false;
   changedPermissions = false;
   actorDisabled = false;
@@ -325,6 +332,22 @@ it("有效快照更新的角色与审计一起提交", async () => {
     mocks.commit.mock.invocationCallOrder[0]
   );
 });
+it("角色写入遇到死锁时重启整个事务并重新核对版本", async () => {
+  auditDeadlocks = 1;
+  await updateCustomRole({
+    code: roleFixture.code,
+    actorUserId: 17,
+    expectedConfigToken,
+    permissions: ["workflow:view", "workflow:run"],
+  });
+  expect(mocks.query.mock.calls.filter(([sql]) => sql ===
+    "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")).toHaveLength(2);
+  expect(mocks.query.mock.calls.filter(([sql]) => sql.includes("iam_role WHERE code=? FOR UPDATE"))).toHaveLength(2);
+  expect(mocks.begin).toHaveBeenCalledTimes(2);
+  expect(mocks.rollback).toHaveBeenCalledOnce();
+  expect(mocks.commit).toHaveBeenCalledOnce();
+  expect(mocks.release).toHaveBeenCalledTimes(2);
+});
 it("等待角色锁后以当前读校验权限变化，且不锁共享权限目录", async () => {
   changedPermissions = true;
   await expect(
@@ -361,6 +384,9 @@ it.each(["disabled", "version"])("锁内复核角色管理员的 %s 状态", asy
       name: "无权修改",
     })
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
-  expect(mocks.query).toHaveBeenCalledOnce();
+  expect(mocks.query.mock.calls.map(([sql]) => sql)).toEqual([
+    "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+    "SELECT id,role,status,tokenVersion FROM users WHERE id=? FOR UPDATE",
+  ]);
   expect(mocks.commit).not.toHaveBeenCalled();
 });

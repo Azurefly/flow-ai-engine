@@ -171,7 +171,7 @@ const getRole = async () =>
       .getByRole("textbox", { name: "搜索角色", exact: true })
       .fill(code);
     const row = page.locator("[data-iam-role-row]").filter({ hasText: code });
-    await row.locator("button[aria-pressed]").click();
+    await row.getByRole("button", { name: new RegExp(code) }).click();
     await page.getByRole("button", { name: "编辑角色", exact: true }).click();
     const dialog = page.getByRole("dialog", {
       name: "编辑自定义角色",
@@ -351,7 +351,7 @@ const getRole = async () =>
           1
         );
         const loser = results.find(result => result.status === "rejected");
-        assert.equal(loser.reason.status, 409);
+        assert.equal(loser.reason.status, 409, loser.reason.message);
         const winner = results.findIndex(
           result => result.status === "fulfilled"
         );
@@ -420,6 +420,7 @@ const getRole = async () =>
         .getByRole("button", { name: "确认删除", exact: true })
         .click();
       await expect(deletion).toBeHidden();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
       assert.equal(await getRole(), undefined);
 
       await page.getByRole("button", { name: "新增角色", exact: true }).click();

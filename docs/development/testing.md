@@ -28,6 +28,12 @@ pnpm test:integration:mysql
 pnpm build
 ```
 
+如果 Windows 上的 Docker 测试库出现时钟回拨，可使用 Windows 原生 MySQL 8.4 复测授权生效、会签和作业领取等时间相关断言。先将 [MySQL Community Server 8.4 ZIP](https://dev.mysql.com/downloads/mysql/8.4.html?os=3) 解压到本地，从仓库根目录的 PowerShell 执行以下命令。脚本为本轮创建独立数据目录、回环端口和临时账号，执行迁移与真实数据库套件。结束后停止该实例、清理临时文件，并记录测试期间的时钟回拨次数。
+
+```powershell
+node scripts/test-mysql-windows.mjs 'C:/tools/mysql-8.4-winx64'
+```
+
 定向用例示例，PowerShell 在仓库根目录执行。
 
 ```powershell

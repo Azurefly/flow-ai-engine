@@ -169,11 +169,12 @@ export function ResourceDraftSession({ children, store: supplied }: { children: 
       }
       event.preventDefault();
       if (pending) return;
-      origin.current =
-        document.activeElement instanceof HTMLElement
+      const { proceed, restoreFocusTo } = (event as ConsoleNavigationEvent).detail;
+      origin.current = restoreFocusTo ??
+        (document.activeElement instanceof HTMLElement
           ? document.activeElement
-          : null;
-      setLeave({ proceed: (event as ConsoleNavigationEvent).detail.proceed });
+          : null);
+      setLeave({ proceed });
     };
     window.addEventListener("beforeunload", unload);
     window.addEventListener(consoleNavigationEvent, navigate);

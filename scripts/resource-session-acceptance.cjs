@@ -1,5 +1,6 @@
 const { acceptanceTarget } = require("./acceptance-target.cjs");
 const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const { accountMenu, requestLogout } = require("./workspace-acceptance-controls.cjs");
 const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
@@ -397,16 +398,17 @@ async function poll(description, read, accept, timeout = 20000) {
       name: "离开前保留资源填写",
       exact: true,
     });
-    for (const action of [
-      page.getByRole("link", { name: "流程仓库", exact: true }),
-      page.getByRole("button", { name: "退出", exact: true }),
+    const warehouse = page.getByRole("link", { name: "流程仓库", exact: true });
+    for (const [attempt, trigger] of [
+      [() => warehouse.click(), warehouse],
+      [() => requestLogout(page), accountMenu(page)],
     ]) {
-      await action.click();
+      await attempt();
       await expect(leave).toBeVisible();
       await leave
         .getByRole("button", { name: "继续编辑", exact: true })
         .click();
-      await expect(action).toBeFocused();
+      await expect(trigger).toBeFocused();
       await expect(recovery).toContainText("5 类资源");
     }
     const nativeEvent = page.waitForEvent("dialog"),
@@ -561,7 +563,7 @@ async function poll(description, read, accept, timeout = 20000) {
     await sourceDialog
       .getByRole("button", { name: "取消", exact: true })
       .click();
-    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await requestLogout(page);
     await leave
       .getByRole("button", { name: "放弃填写并离开", exact: true })
       .click();

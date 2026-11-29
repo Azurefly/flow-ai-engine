@@ -269,8 +269,18 @@
 
 /* A settings sidebar works on wide screens. The identity list keeps its own department column. */
 @media (min-width: 1280px) {
-  [data-aiflow-system-config] > div.aiflow-split-layout { grid-template-columns: 206px minmax(0, 1fr); align-items: start; }
-  [data-aiflow-system-config] > div.aiflow-split-layout[data-navigation-collapsed="true"] { grid-template-columns: 68px minmax(0, 1fr); }
+  [data-aiflow-system-config] {
+    --settings-nav-width: 206px;
+    --settings-side-nav: calc(var(--settings-nav-width) + var(--aiflow-section-gap));
+  }
+  [data-aiflow-system-config][data-config-navigation-collapsed="true"] {
+    --settings-nav-width: 68px;
+  }
+  [data-aiflow-system-config] > div.aiflow-split-layout {
+    grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--aiflow-section-gap);
+  }
   [data-aiflow-system-config] [data-system-config-navigation] {
     position: sticky;
     top: calc(var(--workspace-header-height) + 16px);

@@ -22,3 +22,10 @@
 | 测试与代码结构 | 节点字段编辑、账号管理、模型节点执行、系统配置和数据流执行已从宿主模块拆出。组件测试挂载真实 React 与查询层，模拟服务端回执，覆盖确认、失权、重试和保留输入。CI 也通过应用入口打开画布和六个工作区。历史用例与脚本移至 `tests/`。[界面交互](../../tests/functional/console-interactions.functional.test.tsx) · [审核与快照](../../client/src/components/workflow-governance.test.tsx) |
 | 模型验收 | 回合按请求推送 SSE 进度，断线后可跟上原任务。复杂建流验收分别核对提案、人工确认后的流程 ID、编译结果与真实运行终态；供应商限流以原回执登记。[助手验收](assistant-review.md#回合进度与建流恢复) |
 | 商业使用 | 已按项目所有者的决定保留当前许可。商业交付及企业内部经营、生产和管理使用均需事先取得书面授权。[许可原文](../../LICENSE) |
+
+## 补测发现的问题
+
+- 双管理员拿着同一版本同时提交角色配置时，应有一方成功，另一方收到 409 并保留填写。删除角色成功后，角色详情应随之关闭。[角色并发](../../scripts/custom-role-concurrency-acceptance.cjs)
+- 在资源和系统设置填到一半时发起退出，选择继续编辑应保留填写并将焦点还给账户菜单。设置操作栏在桌面双列布局下随正文对齐，顶栏布局下占用正常内容宽度。[资源填写](../../scripts/resource-draft-acceptance.cjs) · [设置草稿](../../scripts/system-settings-draft-acceptance.cjs)
+- 窄屏编辑节点时，保存状态变化应保持命令栏高度稳定。检查存量配置按需加载，模块请求失败后可关闭提示并继续原先的画布填写。[编辑器](../../scripts/editor-workspace-acceptance.cjs) · [存量配置检查](../../scripts/dataflow-config-conversion-acceptance.cjs)
+- Windows 本机 Docker 测试库的回拨会影响即时授权和作业领取。使用回环隔离的 Windows 原生 MySQL 8.4 重跑完整集成套件，两次均通过 90 项测试，数据库时钟持续向前。[测试入口](../../scripts/test-mysql-windows.mjs)

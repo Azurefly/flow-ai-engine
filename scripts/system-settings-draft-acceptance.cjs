@@ -1,5 +1,6 @@
 const { acceptanceTarget } = require("./acceptance-target.cjs");
 const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const { accountMenu, requestLogout } = require("./workspace-acceptance-controls.cjs");
 const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
@@ -233,7 +234,7 @@ async function expectChecked(locator, checked) {
       .getByRole("button", { name: "登录流程引擎", exact: true })
       .click();
     await page.locator("[data-workspace-header]").waitFor();
-    await page.goto(base + "#/system");
+    await page.goto(base + "#/system/config");
     const field = page.getByRole("textbox", { name: "平台名称", exact: true });
     const category = async key => {
       if (page.viewportSize().width < 1024)
@@ -285,7 +286,13 @@ async function expectChecked(locator, checked) {
         .locator("[data-system-config-navigation]")
         .boundingBox();
       const barBounds = await bar.boundingBox();
-      assert(barBounds.x >= navBounds.x + navBounds.width);
+      const width = page.viewportSize().width;
+      if (width >= 1280) {
+        assert(barBounds.x >= navBounds.x + navBounds.width);
+      } else {
+        assert(barBounds.y >= navBounds.y + navBounds.height);
+        assert(Math.abs(barBounds.x + barBounds.width / 2 - width / 2) <= 1);
+      }
     };
     await outsideNavigation();
     await page
@@ -337,12 +344,10 @@ async function expectChecked(locator, checked) {
     await expect(leave).toBeVisible();
     await leave.getByRole("button", { name: "继续编辑", exact: true }).click();
     await expect(field).toHaveValue(draftName);
-    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await requestLogout(page);
     await expect(leave).toBeVisible();
     await leave.getByRole("button", { name: "继续编辑", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: "退出", exact: true })
-    ).toBeFocused();
+    await expect(accountMenu(page)).toBeFocused();
     const beforeUnload = page.waitForEvent("dialog");
     const cancelledReload = page.reload().catch(() => {});
     const native = await beforeUnload;
@@ -440,10 +445,11 @@ async function expectChecked(locator, checked) {
       await expect(
         bar.getByRole("button", { name: "放弃未保存修改", exact: true })
       ).toBeDisabled();
+      const configUrl = page.url();
       await page.getByRole("link", { name: "流程仓库", exact: true }).click();
       await expect(leave).toHaveCount(0);
-      assert(page.url().endsWith("#/system"));
-      await page.getByRole("button", { name: "退出", exact: true }).click();
+      await expect(page).toHaveURL(configUrl);
+      await requestLogout(page);
       await expect(leave).toHaveCount(0);
       await expect(field).toBeDisabled();
     } finally {
@@ -506,7 +512,7 @@ async function expectChecked(locator, checked) {
         )
       );
       const bounds = await bar.boundingBox();
-      if (width >= 1024) await outsideNavigation();
+      await outsideNavigation();
       assert(
         bounds.x >= 0 &&
           bounds.x + bounds.width <= width + 1 &&
@@ -543,7 +549,7 @@ async function expectChecked(locator, checked) {
       .getByRole("button", { name: "放弃修改并离开", exact: true })
       .click();
     await expect(page).toHaveURL(/#\/warehouse$/);
-    await page.goto(base + "#/system");
+    await page.goto(base + "#/system/config");
     await expect(field).toHaveValue(original);
     await expect(bar).toHaveCount(0);
     const denied = async call =>

@@ -504,6 +504,41 @@ async function lockRoleManager(connection: mysql.PoolConnection, actorUserId: nu
   }
 }
 
+async function commitCustomRoleChange(
+  actor: { actorUserId: number; actorTokenVersion?: number },
+  change: (connection: mysql.PoolConnection) => Promise<void>
+) {
+  await ensureIamCatalog();
+  for (let attempt = 0; ; attempt++) {
+    const connection = await db().getConnection();
+    let reusable = true;
+    try {
+      // Keep explicit row locks on the actor, grants, and edited role. At
+      // REPEATABLE READ a delegated actor's grant lookup can also lock gaps
+      // around another role's permissions and block its concurrent update.
+      await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+      await connection.beginTransaction();
+      await lockRoleManager(connection, actor.actorUserId, actor.actorTokenVersion);
+      await change(connection);
+      await connection.commit();
+      return;
+    } catch (error) {
+      await connection.rollback().catch(() => { reusable = false; });
+      const failure = error as { code?: string; errno?: number };
+      if (failure?.code !== "ER_LOCK_DEADLOCK" && failure?.errno !== 1213) throw error;
+      if (attempt === 2)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "角色正在被同时修改，本次修改未提交。请保留填写并重新读取角色配置。",
+          cause: error,
+        });
+    } finally {
+      if (reusable) connection.release();
+      else connection.destroy();
+    }
+  }
+}
+
 const roleConfigurationSelect = `SELECT r.id,r.code,r.name,r.description,r.scope,r.isSystem,
   COALESCE((SELECT JSON_ARRAYAGG(p.code) FROM role_permission rp JOIN permission p ON p.id=rp.permissionId WHERE rp.roleId=r.id), JSON_ARRAY()) AS permissions
   FROM iam_role r WHERE r.code=?`;
@@ -520,8 +555,7 @@ async function lockedRoleConfiguration(connection: mysql.PoolConnection, code: s
   const [rows] = await connection.query<mysql.RowDataPacket[]>("SELECT id,code,scope,isSystem,name,description FROM iam_role WHERE code=? FOR UPDATE", [code]);
   const role = rows[0];
   if (!role || role.isSystem) throw new TRPCError({ code: "NOT_FOUND", message: "找不到可编辑或删除的自定义角色。" });
-  // Current reads are required after waiting for the role lock: the manager
-  // permission check may already have opened an older REPEATABLE READ snapshot.
+  // Keep the version check and permission replacement under the same role lock.
   // Lock only this role's links, avoiding locks on shared catalog entries.
   const [links] = await connection.query<mysql.RowDataPacket[]>("SELECT permissionId FROM role_permission WHERE roleId=? ORDER BY permissionId FOR UPDATE", [role.id]);
   const [permissions] = links.length
@@ -534,70 +568,40 @@ async function lockedRoleConfiguration(connection: mysql.PoolConnection, code: s
 export async function createCustomRole(input: { code: string; name: string; description?: string | null; scope: "system" | "workflow"; permissions: PermissionCode[]; actorUserId: number; actorTokenVersion?: number }) {
   const code = validateRoleCode(input.code);
   const permissions = validateRolePermissions(input.scope, input.permissions);
-  await ensureIamCatalog();
-  const connection = await db().getConnection();
-  try {
-    await connection.beginTransaction();
-    await lockRoleManager(connection, input.actorUserId, input.actorTokenVersion);
+  await commitCustomRoleChange(input, async connection => {
     const [result] = await connection.query<mysql.ResultSetHeader>("INSERT INTO iam_role (code,name,description,scope,isSystem) VALUES (?,?,?,?,0)", [code, input.name.trim(), input.description?.trim() || null, input.scope]);
     await replaceRolePermissions(connection, result.insertId, permissions);
-  await recordAuthorizationAudit({
-    actorUserId: input.actorUserId,
-    action: "role_created",
-    resourceType: "iam_role",
-    resourceId: code,
-    details: {
-      operation: "custom_role_created",
-      scope: input.scope,
-      permissions,
-    },
-  }, connection);
-    await connection.commit();
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-
+    await recordAuthorizationAudit({
+      actorUserId: input.actorUserId,
+      action: "role_created",
+      resourceType: "iam_role",
+      resourceId: code,
+      details: { operation: "custom_role_created", scope: input.scope, permissions },
+    }, connection);
+  });
 }
 
 export async function updateCustomRole(input: { code: string; name?: string; description?: string | null; permissions?: PermissionCode[]; actorUserId: number; actorTokenVersion?: number; expectedConfigToken?: string }) {
   const code = validateRoleCode(input.code);
-  await ensureIamCatalog();
-  const connection = await db().getConnection();
-  try {
-    await connection.beginTransaction();
-    await lockRoleManager(connection, input.actorUserId, input.actorTokenVersion);
+  await commitCustomRoleChange(input, async connection => {
     const role = await lockedRoleConfiguration(connection, code);
     assertCustomRoleConfigToken(input.expectedConfigToken, role);
     const permissions = input.permissions ? validateRolePermissions(role.scope, input.permissions) : undefined;
     await connection.query("UPDATE iam_role SET name=?,description=? WHERE id=?", [input.name?.trim() || role.name, input.description === undefined ? role.description : input.description?.trim() || null, role.id]);
     if (permissions) await replaceRolePermissions(connection, role.id, permissions);
-  await recordAuthorizationAudit({
-    actorUserId: input.actorUserId,
-    action: "role_updated",
-    resourceType: "iam_role",
-    resourceId: code,
-    details: { operation: "custom_role_updated" },
-  }, connection);
-    await connection.commit();
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-
+    await recordAuthorizationAudit({
+      actorUserId: input.actorUserId,
+      action: "role_updated",
+      resourceType: "iam_role",
+      resourceId: code,
+      details: { operation: "custom_role_updated" },
+    }, connection);
+  });
 }
 
 export async function deleteCustomRole(input: { code: string; actorUserId: number; actorTokenVersion?: number; expectedConfigToken?: string }) {
   const code = validateRoleCode(input.code);
-  await ensureIamCatalog();
-  const connection = await db().getConnection();
-  try {
-    await connection.beginTransaction();
-    await lockRoleManager(connection, input.actorUserId, input.actorTokenVersion);
+  await commitCustomRoleChange(input, async connection => {
     const role = await lockedRoleConfiguration(connection, code);
     assertCustomRoleConfigToken(input.expectedConfigToken, role);
     const [assignmentRows] = await connection.query<mysql.RowDataPacket[]>("SELECT id FROM role_assignment WHERE roleId=? AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt>NOW()) LIMIT 1", [role.id]);
@@ -608,21 +612,14 @@ export async function deleteCustomRole(input: { code: string; actorUserId: numbe
     await connection.query("DELETE FROM role_assignment WHERE roleId=?", [role.id]);
     await connection.query("DELETE FROM role_permission WHERE roleId=?", [role.id]);
     await connection.query("DELETE FROM iam_role WHERE id=?", [role.id]);
-  await recordAuthorizationAudit({
-    actorUserId: input.actorUserId,
-    action: "role_deleted",
-    resourceType: "iam_role",
-    resourceId: code,
-    details: { operation: "custom_role_deleted" },
-  }, connection);
-    await connection.commit();
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-
+    await recordAuthorizationAudit({
+      actorUserId: input.actorUserId,
+      action: "role_deleted",
+      resourceType: "iam_role",
+      resourceId: code,
+      details: { operation: "custom_role_deleted" },
+    }, connection);
+  });
 }
 
 export async function revokeRoleAssignment(input: {

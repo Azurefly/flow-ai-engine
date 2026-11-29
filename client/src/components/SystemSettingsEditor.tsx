@@ -117,15 +117,15 @@ export default function SystemSettingsEditor({
       !busy &&
       !committed
   );
-  function rememberFocus() {
+  function rememberFocus(restoreFocusTo?: HTMLElement | null) {
     modalOrigin.current =
-      document.activeElement instanceof HTMLElement
+      restoreFocusTo ?? (document.activeElement instanceof HTMLElement
         ? document.activeElement
-        : null;
+        : null);
   }
-  function requestDiscard(action: DiscardAction) {
+  function requestDiscard(action: DiscardAction, restoreFocusTo?: HTMLElement | null) {
     if (working.current) return;
-    rememberFocus();
+    rememberFocus(restoreFocusTo);
     setDiscard(action);
   }
   function restoreFormFocus(key: SettingsKey | null) {
@@ -161,11 +161,12 @@ export default function SystemSettingsEditor({
     };
     const navigate = (event: Event) => {
       event.preventDefault();
+      const { proceed, restoreFocusTo } = (event as ConsoleNavigationEvent).detail;
       if (!working.current)
         requestDiscard({
           kind: "leave",
-          proceed: (event as ConsoleNavigationEvent).detail.proceed,
-        });
+          proceed,
+        }, restoreFocusTo);
     };
     window.addEventListener("beforeunload", unload);
     window.addEventListener(consoleNavigationEvent, navigate);

@@ -1,10 +1,15 @@
 export const consoleNavigationEvent = "flow:before-console-navigation";
-export type ConsoleNavigationEvent = CustomEvent<{ proceed: () => void }>;
-export function requestConsoleNavigation(proceed: () => void): boolean {
+type ConsoleNavigation = { proceed: () => void; restoreFocusTo?: HTMLElement | null };
+export type ConsoleNavigationEvent = CustomEvent<ConsoleNavigation>;
+
+export function requestConsoleNavigation(
+  proceed: () => void,
+  restoreFocusTo?: HTMLElement | null
+): boolean {
   return window.dispatchEvent(
-    new CustomEvent(consoleNavigationEvent, {
+    new CustomEvent<ConsoleNavigation>(consoleNavigationEvent, {
       cancelable: true,
-      detail: { proceed },
+      detail: { proceed, restoreFocusTo },
     })
   );
 }

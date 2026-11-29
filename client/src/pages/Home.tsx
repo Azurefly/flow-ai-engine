@@ -1482,12 +1482,12 @@ function FlowConsole({
           openRequest={workbenchRoute ? assistantTask?.token : undefined} context={{ projectId: routeProjectId ?? (routeWorkflowId && canViewWorkflow ? selectedWorkflow?.projectId : undefined) ?? undefined,
             workflowId: canViewWorkflow ? routeWorkflowId ?? undefined : undefined }} />}
         theme={theme} onTheme={toggleTheme} onSearch={() => { setCommandTarget("workspace"); setCommandOpen(true); }} onNavigate={navigateSection}
-        mobileOpen={mobileNavOpen} onOpenMobile={() => setMobileNavOpen(true)} onLogout={() => {
+        mobileOpen={mobileNavOpen} onOpenMobile={() => setMobileNavOpen(true)} onLogout={restoreFocusTo => {
                 const proceed = () => {
                   if (unsavedWorkflowId.current) setPendingNavigation({ proceed: onLogout });
                   else onLogout();
                 };
-                if (requestConsoleNavigation(proceed)) proceed();
+                if (requestConsoleNavigation(proceed, restoreFocusTo)) proceed();
         }} />
       <dialog
         ref={mobileNavDialogRef}
@@ -2536,9 +2536,12 @@ function FlowDesigner({
                 ? `已发布 v${workflow.definitionVersion || 1}`
                 : "草稿"}
             </span>
-            {hasUnpublishedChanges && (
-              <span role="status" className="text-sm text-aiflow-warning">
-                有未保存修改
+            {canModifyDefinition && (
+              <span
+                role="status"
+                className={`text-sm max-lg:min-w-[6em] ${hasUnpublishedChanges ? "text-aiflow-warning" : "lg:hidden"}`}
+              >
+                {hasUnpublishedChanges ? "有未保存修改" : "修改已保存"}
               </span>
             )}
             {!canModifyDefinition && <span className="text-sm">只读查看</span>}

@@ -444,25 +444,26 @@ async function poll(description, read, accept, timeout = 20000) {
       );
       submittedAfterRevocation = true;
     }
-    await expect(save).toBeDisabled();
-    await expect(dialog.getByText(/权限暂不可用/)).toBeVisible();
-    await expect(dialog.getByLabel("数据源名称", { exact: true })).toHaveValue(
-      draftName
+    await expect.poll(() => failedRead).toBe(1);
+    const blocked = page.locator("[data-project-access-denied]");
+    await expect(blocked).toContainText("缓存内容暂时隐藏");
+    await expect(blocked.locator("[data-resource-draft-recovery]")).toContainText(
+      "填写仍保留"
     );
-    await expect(dialog.getByLabel("连接说明", { exact: true })).toHaveValue(
-      "权限变更时保留的填写内容"
-    );
-    assert.equal(failedRead, 1);
+    await expect(dialog).toHaveCount(0);
     assert.equal(
       (await resources()).sources.some(item => item.name === draftName),
       false
     );
     await page.unroute("**/api/trpc/**", failPermissionRead);
     await setRole("designer", false);
-    await refresh(dialog);
+    await refresh(blocked);
     await expect(save).toBeEnabled();
     await expect(dialog.getByLabel("数据源名称", { exact: true })).toHaveValue(
       draftName
+    );
+    await expect(dialog.getByLabel("连接说明", { exact: true })).toHaveValue(
+      "权限变更时保留的填写内容"
     );
     assert.equal(
       (await clickMutation(save, "data.createSource")).status(),

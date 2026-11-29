@@ -1,5 +1,6 @@
 const { acceptanceTarget } = require("./acceptance-target.cjs");
 const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const { openEditorNotice } = require("./workspace-acceptance-controls.cjs");
 const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
@@ -563,7 +564,7 @@ async function verify(page) {
     );
     const gate = page.locator("[data-workflow-publication-gate]");
     if (await gate.isVisible())
-      await gate
+      await (await openEditorNotice(gate))
         .getByRole("button", { name: "重新读取权限与规则", exact: true })
         .click();
     const published = page.waitForResponse(

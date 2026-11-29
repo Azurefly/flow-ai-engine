@@ -1,5 +1,6 @@
 const { acceptanceTarget } = require("./acceptance-target.cjs");
 const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const { accountMenu, requestLogout } = require("./workspace-acceptance-controls.cjs");
 const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
@@ -425,17 +426,19 @@ async function poll(description, read, accept, timeout = 20000) {
           name: "离开前保留资源填写",
           exact: true,
         });
-        for (const action of [
-          page.getByRole("button", { name: /^权限配置中心/ }),
-          page.getByRole("link", { name: "流程仓库", exact: true }),
-          page.getByRole("button", { name: "退出", exact: true }),
+        const permissions = page.getByRole("button", { name: /^权限配置中心/ });
+        const warehouse = page.getByRole("link", { name: "流程仓库", exact: true });
+        for (const [attempt, trigger] of [
+          [() => permissions.click(), permissions],
+          [() => warehouse.click(), warehouse],
+          [() => requestLogout(page), accountMenu(page)],
         ]) {
-          await action.click();
+          await attempt();
           await expect(leave).toBeVisible();
           await leave
             .getByRole("button", { name: "继续编辑", exact: true })
             .click();
-          await expect(action).toBeFocused();
+          await expect(trigger).toBeFocused();
           await expect(page.locator("[data-resource-center]")).toBeVisible();
         }
         const beforeUnload = page.waitForEvent("dialog"),
