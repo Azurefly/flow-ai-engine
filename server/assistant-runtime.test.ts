@@ -74,11 +74,28 @@ afterEach(() => vi.restoreAllMocks());
 describe("Agent conversation execution with scripted model responses", () => {
   it.each([false, true])("建流未取得提案时拦截虚构的成果，读工具曾执行=%s", async read => {
     const claim = reply("已成功为您创建流程草稿，流程 ID：fakeWorkflow123。");
-    const deps = read ? scripted(reply("", { name: "searchWorkflows", args: {} }), claim) : scripted(claim);
+    const deps = read ? scripted(reply("", { name: "searchWorkflows", args: {} }), claim, claim) : scripted(claim, claim);
     deps.prepare.mockResolvedValue({ kind: "read", message: "已查询可见流程。", result: [], links: [] });
     const result = await runAssistantTurn(actor, session, "创建一个审批流程", deps);
     expect(result.task).toMatchObject({ status: "failed", failureCode: "draft_unconfirmed" });
     expect(JSON.stringify(result.messages)).not.toContain("fakeWorkflow123");
+    expect(deps.model.mock.calls.at(-1)?.[0].toolChoice).toEqual({ name: "createWorkflowDraft" });
+  });
+  it("用授权资源目录和数据专用节点重试一次，得到真实可确认提案", async () => {
+    const deps = scripted(reply("将按要求准备草稿。"), reply("", { name: "createWorkflowDraft", args: { flowType: "data" } }));
+    deps.prepare.mockResolvedValueOnce({ kind: "read", result: { assets: [{ label: "采购", fields: ["price"] }] } })
+      .mockResolvedValueOnce({ kind: "proposal", proposal });
+    const change = await runAssistantTurn(actor, { ...session, config: { ...session.config, tools: ["createWorkflowDraft", "workspaceRead"] } },
+      "生成一份用于统计采购的数据流程草稿", deps);
+    expect(change.task.status).toBe("waiting_confirmation");
+    expect(deps.prepare.mock.calls[0].slice(1, 3)).toEqual(["workspaceRead", { action: "data.resourceOptions", arguments: { projectId: session.projectId } }]);
+    const first = deps.model.mock.calls[0][0];
+    expect(first.messages.filter(m => m.role === "user").at(-1)?.content).toContain("price");
+    expect(first.messages.some(m => m.role === "tool")).toBe(false);
+    const schema = first.tools?.find(t => t.function.name === "createWorkflowDraft")?.function.parameters;
+    expect(JSON.stringify(schema)).toContain("leftFrom");
+    expect(JSON.stringify(schema)).not.toContain("approvalMode");
+    expect(deps.model).toHaveBeenCalledTimes(2);
   });
   it("提供服务器时刻和用户时区供相对日期统计使用", async () => {
     const deps = scripted(reply("查询时间范围"));

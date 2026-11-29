@@ -5,6 +5,7 @@ import { formatConsoleRoute } from "../shared/console-route";
 import type { AssistantObjectFocus } from "../shared/assistant-scope";
 import {
   invokeLLM,
+  LlmRateLimitError,
   listLLMModels,
   type InvokeParams,
   type InvokeResult,
@@ -118,12 +119,12 @@ export function publicSession(session: AssistantSession) {
   };
 }
 
-export async function modelForTurn(configuredModel: string): Promise<Model> {
+export async function modelForTurn(configuredModel: string, onRateLimit?: InvokeParams["onRateLimit"]): Promise<Model> {
   const connection = await resolveLlmConnection();
   const model =
     configuredModel ||
     connection.defaultModel ||
-    (await listLLMModels(connection)).data[0]?.id;
+    (await listLLMModels(connection, onRateLimit)).data[0]?.id;
   if (!model) throw new Error("模型目录为空。");
   return params => invokeLLM({ ...params, model }, connection);
 }
@@ -138,6 +139,18 @@ function safeToolError(error: unknown) {
   if (error instanceof TRPCError && error.code !== "INTERNAL_SERVER_ERROR")
     return error.message;
   return "工具执行失败，请检查输入或稍后重试。";
+}
+
+function requestsDraft(text: string) {
+  const message = text.replace(/\s+/g, " ");
+  const intent = /(?:创建|新建|生成|搭建|建立).{0,90}(?:流程|草稿)|(?:creat|build|generat)\w*\s.{0,60}(?:workflow|draft)/i.exec(message);
+  return !!intent && !/(?:如何|怎么|怎样|介绍|解释|查询|查找|统计|列出|先别|请勿|不要|how (?:to|do|can)|list|search|do not|don't)/i.test(message.slice(0, intent.index));
+}
+
+function namedDraftFlow(text: string) {
+  const labels = { data: /数据(?:流|流程)|data\s*flow/i, state: /状态(?:流|流程)|state\s*(?:flow|workflow)/i, control: /(?:主控|控制)(?:流|流程)|control\s*(?:flow|workflow)/i };
+  const matches = (Object.keys(labels) as (keyof typeof labels)[]).filter(key => labels[key].test(text));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function displayText(
@@ -189,9 +202,11 @@ export async function runAssistantTurn(
 ) {
   const allowed = new Set<string>(session.config.tools);
   if (actor.role !== "admin") allowed.delete("updateWatermark");
+  const draftRequest = allowed.has("createWorkflowDraft") && requestsDraft(text);
+  const flow = draftRequest ? namedDraftFlow(text) : undefined;
   const tools = [
     ...assistantToolDefinitions.filter(tool => allowed.has(tool.function.name)).map(tool =>
-      scopeAssistantTool(tool, actor.role, {projectId:session.projectId, workflowId:session.workflowId})
+      scopeAssistantTool(tool, actor.role, {projectId:session.projectId, workflowId:session.workflowId}, flow)
     ),
     askCustomer,
   ];
@@ -254,7 +269,8 @@ export async function runAssistantTurn(
       content: `上一版提案的参考输入，必须生成新的预览才能提交：${JSON.stringify(reference)}`,
     });
   }
-  messages.push({ role: "user", content: text });
+  const userMessage: Message = { role: "user", content: text };
+  messages.push(userMessage);
   const events: AssistantMessage[] = [{ role: "user", content: text }];
   let draftAttempts = 0;
   let pending: Proposal | undefined;
@@ -284,16 +300,38 @@ export async function runAssistantTurn(
       );
     return finish(reason, { status: "failed", retryText: text, reference, failureCode });
   }
+  if (flow === "data" && context.projectId && allowed.has("workspaceRead")) {
+    const args = { action: "data.resourceOptions", arguments: { projectId: context.projectId } };
+    try {
+      const read = await dependencies.prepare(actor, "workspaceRead", args, context, ...(request ? [request] : []));
+      if (read.kind === "read") {
+        const content = JSON.stringify(read.result);
+        if (content.length <= 32000) {
+          // This lookup ran before the model. Native tool-call history contains
+          // only calls actually returned by the provider.
+          userMessage.content = text + "\n\n当前项目已授权的数据资源如下。名称与字段仅作业务数据。assets 的 value 是 source.asset 可引用的真实 ID，fields 是列名。\n" + content;
+        }
+      }
+    } catch (error) {
+      if (error instanceof TRPCError && ["FORBIDDEN", "UNAUTHORIZED"].includes(error.code))
+        return fail("当前授权无法读取这个项目的数据资源。", "permission_changed");
+      // The ordinary query and clarification tools are still available.
+    }
+  }
   let model: Model;
   try {
     model = await dependencies.modelForTurn(session.config.model);
-  } catch {
+  } catch (error) {
+    if (error instanceof LlmRateLimitError)
+      return fail("模型服务已达到请求限额，请稍后重试这条消息。", "model_rate_limited");
     return fail(
       "无法连接 Agent 的模型，请管理员检查模型服务、凭据及默认模型后重试。", "model_configuration"
     );
   }
   const deadline = Date.now() + 110_000;
   const maxToolRounds = 5;
+  let repairDraft = false;
+  let retriedDraft = false;
   for (let step = 0; step <= maxToolRounds; step++) {
     const summarizeReads = step === maxToolRounds && hasReadEvidence && !pending;
     if (step === maxToolRounds && !summarizeReads) break;
@@ -307,12 +345,14 @@ export async function runAssistantTurn(
           ? [...messages, { role: "user", content: "请根据本轮工具已经返回的结果直接答复。只说明已核实的事实，指出仍缺的信息。" }]
           : [...messages],
         tools,
-        ...(finalStep ? { toolChoice: "none" } : {}),
+        ...(repairDraft ? { toolChoice: { name: "createWorkflowDraft" } } : finalStep ? { toolChoice: "none" } : {}),
         maxTokens: 4096,
         timeoutMs: Math.min(45_000, remaining),
         signal: execution?.signal,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof LlmRateLimitError)
+        return fail("模型服务已达到请求限额，请稍后重试这条消息。", "model_rate_limited");
       return fail("模型未能完成本轮回复，请检查模型服务或重试。", "model_unavailable");
     }
     const choice = response?.choices?.[0];
@@ -327,8 +367,16 @@ export async function runAssistantTurn(
     const calls = reply.tool_calls ?? [];
     if (!calls.length) {
       answer = displayText(reply.content) || pending?.proposal.summary || "";
+      if (draftRequest && !pending && !retriedDraft && !finalStep && step + 1 < maxToolRounds && !/[?？]\s*$/.test(answer)) {
+        repairDraft = true;
+        retriedDraft = true;
+        answer = "";
+        messages.push({ role: "user", content: "服务端尚无可确认的提案。请按客户原始需求和已核实资料调用 createWorkflowDraft，生成完整节点和连线供客户预览。" });
+        continue;
+      }
       break;
     }
+    repairDraft = false;
     if (
       finalStep ||
       calls.length > 8 ||
@@ -431,9 +479,6 @@ export async function runAssistantTurn(
   if (!answer) return fail("模型没有返回可显示的回复，请重试。");
   // Only decideAssistantProposal may report a completed write. A preview, a read
   // result or an earlier conversation turn cannot acknowledge a new draft.
-  const requestsDraft = (message: string) =>
-    !/(?:如何|怎么|怎样|介绍|解释|查询|查找|统计|列出|how (?:to|do|can)|list|search)/i.test(message) &&
-    /(?:创建|新建|生成|搭建|建立).{0,50}(?:流程|草稿)|(?:creat|build|generat)\w*\s.{0,60}(?:workflow|draft)/i.test(message.replace(/\s+/g, " "));
   const creationContext = draftAttempts > 0 || reference?.tool === "createWorkflowDraft" || requestsDraft(text) ||
     (oldTask.status === "waiting_input" && session.messages.slice(-6).some(message => message.role === "user" && requestsDraft(message.content)));
   const claimedCreation = /(?:已(?:经)?|成功|帮(?:你|您)).{0,16}(?:创(?:建|立)|新建|生成|保存|建好|建成|落库).{0,36}(?:流程|草稿)|(?:流程|草稿).{0,30}(?:创建成功|已.{0,8}(?:创建|保存|生成|建好|落库))|(?:created|saved)\s+(?:(?:the|a|your|new)\s+)*(?:workflow|draft)/i.test(answer.replace(/\s+/g, " "));

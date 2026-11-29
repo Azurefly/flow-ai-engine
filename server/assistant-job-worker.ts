@@ -14,15 +14,18 @@ import {
 } from "../shared/assistant-job";
 import {
   assistantJobContext,
+  assistantJobUpdates,
   claimAssistantJob,
   enqueueAssistantJob,
   failAssistantJob,
   finishAssistantJob,
   getAssistantJob,
   renewAssistantLease,
+  setAssistantJobPhase,
   type AssistantLease,
 } from "./assistant-jobs";
 import { withRequestId } from "./_core/http-security";
+import type { InvokeParams } from "./_core/llm";
 
 type ModelFactory = typeof modelForTurn;
 
@@ -59,6 +62,7 @@ export async function processAssistantLease(
         action,
         target: target || (proposal.tool === "updateWatermark" ? "system.general" : "工作台"),
       });
+      await setAssistantJobPhase(lease, "committing");
       usedTools.add(proposal.tool);
       return withRequestId(key, () =>
         commitAssistantTool(fresh.actor, proposal, key, {
@@ -74,6 +78,9 @@ export async function processAssistantLease(
       scope
     ) => {
       const fresh = await assistantJobContext(lease, name);
+      const phase = name === "createWorkflowDraft" ? "validating" :
+        name === "workspaceWrite" || name === "updateWatermark" ? "preparing" : "reading";
+      await setAssistantJobPhase(lease, phase);
       usedTools.add(name);
       return prepareAssistantTool(fresh.actor, name, args, scope, {
         user: fresh.actor,
@@ -86,9 +93,13 @@ export async function processAssistantLease(
       completionId: string | null;
     }[] = [];
     const measuredModel: ModelFactory = async configured => {
-      const invoke = await modelFactory(configured);
+      const onRateLimit: NonNullable<InvokeParams["onRateLimit"]> = state =>
+        state.waiting ? setAssistantJobPhase(lease, "rate_limited", state.retryAt) : setAssistantJobPhase(lease, "model");
+      await setAssistantJobPhase(lease, "model");
+      const invoke = await modelFactory(configured, onRateLimit);
       return async input => {
-        const reply = await invoke(input);
+        await setAssistantJobPhase(lease, "model");
+        const reply = await invoke({ ...input, onRateLimit });
         const identifier = (value: unknown) =>
           typeof value === "string" && /^[\w.\-:/]{1,200}$/.test(value)
             ? value
@@ -125,6 +136,7 @@ export async function processAssistantLease(
     await failAssistantJob(lease, error);
   } finally {
     clearInterval(renew);
+    assistantJobUpdates.emit(lease.id);
   }
 }
 

@@ -11,14 +11,14 @@ export type TrpcContext = {
   requestId: string;
 };
 
+export function authenticatedRequestUser(req: CreateExpressContextOptions["req"]) {
+  return authenticateToken(parse(req.headers.cookie ?? "")[FLOW_SESSION_COOKIE]);
+}
+
 export async function createContext(
   opts: CreateExpressContextOptions
 ): Promise<TrpcContext> {
-  let user: User | null = null;
-
-  user = await authenticateToken(
-    parse(opts.req.headers.cookie ?? "")[FLOW_SESSION_COOKIE]
-  );
+  const user = await authenticatedRequestUser(opts.req);
 
   return {
     req: opts.req,

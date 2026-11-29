@@ -21,6 +21,7 @@ import {
   getAssistantJob,
   LostAssistantLease,
   reviewAssistantJob,
+  setAssistantJobPhase,
 } from "./assistant-jobs";
 import {
   processAssistantLease,
@@ -161,6 +162,7 @@ suite("持久助手回合", () => {
       expect(await claimAssistantJob(first.id)).toBeNull();
       expect(await getAssistantJob(admin, sessions[0].id, key)).toMatchObject({
         status: "running",
+        phase: "model",
         attempts: 1,
       });
       await expect(
@@ -212,6 +214,9 @@ suite("持久助手回合", () => {
     expect((await getAssistantJob(admin, s.id, key))?.status).toBe("cancelled");
     const next = await enqueueAssistantJob(admin, s.id, 0, randomUUID(), text),
       old = (await claimAssistantJob(next.id))!;
+    const retryAt = Date.now() + 20_000;
+    await setAssistantJobPhase(old, "rate_limited", retryAt);
+    expect(await getAssistantJob(admin, s.id, next.requestId)).toMatchObject({ phase: "rate_limited", retryAt: new Date(retryAt).toISOString() });
     await expect(
       cancelAssistantJob(admin, s.id, next.requestId)
     ).rejects.toMatchObject({ code: "CONFLICT" });
@@ -220,6 +225,8 @@ suite("持久助手回合", () => {
       [next.id]
     );
     const fresh = (await claimAssistantJob(next.id))!;
+    expect(await getAssistantJob(admin, s.id, next.requestId)).toMatchObject({ phase: null, retryAt: null });
+    await expect(setAssistantJobPhase(old, "validating")).rejects.toBeInstanceOf(LostAssistantLease);
     expect(fresh.attempts).toBe(2);
     await expect(
       finishAssistantJob(

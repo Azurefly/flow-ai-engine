@@ -277,22 +277,27 @@ const groupKeys = new Set(
     " "
   )
 );
-function projectResult(value: unknown, depth = 0): unknown {
+function projectResult(value: unknown, depth = 0, includeAssetFields = false): unknown {
   if (value == null || typeof value === "boolean" || typeof value === "number")
     return value;
   if (value instanceof Date) return value.toISOString();
   if (typeof value === "string") return value.slice(0, 600);
   if (depth > 5 || typeof value !== "object") return null;
   if (Array.isArray(value))
-    return value.slice(0, 25).map(item => projectResult(item, depth + 1));
+    return value.slice(0, 25).map(item => projectResult(item, depth + 1, includeAssetFields));
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value)) {
+    if (includeAssetFields && key === "fields" && Array.isArray(item)) {
+      out.fields = item.filter((field): field is string => typeof field === "string").slice(0, 32).map(field => field.slice(0, 160));
+      if (item.length > 32) out.fieldsReturned = "前32个字段，共" + item.length + "个";
+      continue;
+    }
     if (
       (valueKeys.has(key) &&
         (item == null || typeof item !== "object" || item instanceof Date)) ||
       groupKeys.has(key)
     ) {
-      out[key] = projectResult(item, depth + 1);
+      out[key] = projectResult(item, depth + 1, includeAssetFields);
       if (Array.isArray(item) && item.length > 25)
         out[key + "Returned"] = "前25条，共" + item.length + "条";
     }
@@ -582,7 +587,7 @@ export async function prepareWorkspace(
             items: projectResult(value),
             returned: Math.min(25, value.length),
           }
-        : projectResult(value);
+        : projectResult(value, 0, res.input.action === "data.resourceOptions");
   const args = res.input.arguments;
   const links =
     typeof args.taskId === "string"

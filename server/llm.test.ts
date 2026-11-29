@@ -99,6 +99,15 @@ describe.each(llmRequests)("LLM %s retry policy", (_name, request, successBody) 
     await pending;
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+  it("returns the provider's next retry time when the requested wait exceeds the budget", async () => {
+    const now = Date.now();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      response({ private: "body" }, { status: 429, headers: { "retry-after": "90" } })
+    );
+    await expect(request()).rejects.toMatchObject({ retryAt: now + 90_000, message: "LLM request rate limited (HTTP 429)" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it("still retries a network failure", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch")

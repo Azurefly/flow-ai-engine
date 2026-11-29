@@ -12,6 +12,7 @@ import { handleDataflowScheduleCallback } from "../p2-service";
 import { startWorkflowWorker, stopWorkflowWorker } from "../workflow-worker";
 import { startAssistantWorker, stopAssistantWorker } from "../assistant-job-worker";
 import { registerHealthRoutes } from "../health-routes";
+import { registerAssistantJobEvents } from "../assistant-job-events";
 import { validateEnv } from "./env";
 import { closeSharedPool } from "../db";
 import { handleRequestBodyError } from "./request-body-error";
@@ -51,6 +52,7 @@ async function startServer() {
   app.use(express.urlencoded({ limit: "256kb", extended: true }));
   app.use(handleRequestBodyError);
   registerHealthRoutes(app);
+  const closeAssistantStreams = registerAssistantJobEvents(app);
   registerStorageProxy(app);
   registerOAuthRoutes(app);
   app.post("/api/scheduled/dataflow", handleDataflowScheduleCallback);
@@ -84,6 +86,7 @@ async function startServer() {
   });
 
   const shutdown = () => {
+    closeAssistantStreams();
     server.close(async () => {
       try {
         await Promise.all([stopWorkflowWorker(), stopAssistantWorker()]);

@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { buildDraft } from "./assistant-draft";
-import { draftText as text, workflowInput, workflowModelInput, type WorkflowInput } from "./assistant-draft-schema";
+import { draftText as text, workflowInput, workflowModelSchema, type WorkflowInput } from "./assistant-draft-schema";
+import type { FlowType } from "../shared/workflow-node-contract";
 import { z } from "zod";
 import { formatConsoleRoute } from "../shared/console-route";
 import { getFlowProfile } from "../shared/flow-profile-contract";
@@ -42,8 +43,13 @@ function tool(name: string, description: string, schema: z.ZodObject): Tool {
   const { $schema, ...parameters } = z.toJSONSchema(schema);
   return { type: "function", function: { name, description, parameters } };
 }
-export function scopeAssistantTool(definition: Tool, role: string, scope: WorkspaceScope): Tool {
+const draftParameters = new Map(
+  (["state", "control", "data"] as const).map(flow => [flow, tool("createWorkflowDraft", "", workflowModelSchema(flow)).function.parameters])
+);
+export function scopeAssistantTool(definition: Tool, role: string, scope: WorkspaceScope, draftFlow?: FlowType): Tool {
   const { name, description } = definition.function;
+  if (name === "createWorkflowDraft" && draftFlow)
+    return { ...definition, function: { ...definition.function, parameters: draftParameters.get(draftFlow)! } };
   if (name !== "workspaceRead" && name !== "workspaceWrite") return definition;
   return tool(name, description ?? "", scopedWorkspaceSchema(name === "workspaceWrite", role, scope));
 }
@@ -68,7 +74,7 @@ export const assistantToolDefinitions: Tool[] = [
   tool(
     "createWorkflowDraft",
     "准备本项目的可确认草稿。保持客户指定的所有步骤。state/control 用 operate.outcomes 和 edge.branch 对应办理结果，退回的边写 loopMaxIterations。条件连 true 和 false。并行用 parallel.joinId 和 merge.forkId。subflow.childWorkflow 填本项目已发布流程全名或 ID，固定版本持久调用。data 用 source.asset 绑定真实资产。join 的 leftFrom/rightFrom 引用左右节点 ID，左右键分别填 leftKeys/rightKeys。project 用 projections，derive 用 derivedFields，sort 用 sortBy。服务节点只支持项目已登记端点的 GET 相对路径。调整时重发完整图。",
-    workflowModelInput
+    workflowModelSchema()
   ),
   tool(
     "updateWatermark",

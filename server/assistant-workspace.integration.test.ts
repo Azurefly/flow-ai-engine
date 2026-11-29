@@ -134,6 +134,11 @@ run("统计按账号和项目取数，确认同一项业务操作只写一次", 
     const profile = await prepareWorkspace(ctx, scope, false, {
       action: "data.assetProfile", arguments: { assetId: asset.id },
     });
+    const options = await prepareWorkspace(ctx, scope, false, { action: "data.resourceOptions" });
+    expect(options).toMatchObject({ result: { assets: expect.arrayContaining([
+      expect.objectContaining({ value: asset.id, fields: ["orderId"] }),
+    ]) } });
+    expect(JSON.stringify(options)).not.toMatch(/source-only|sample-only/);
     expect(profile).toMatchObject({ result: { readable: true, fields: { items: ["orderId"] } } });
     expect(JSON.stringify(profile)).not.toMatch(/source-only|sample-only/);
     const dataFlow = await caller.project.createWorkflow({

@@ -82,6 +82,7 @@ export type InvokeParams = {
   reasoning?: Record<string, unknown>;
   timeoutMs?: number;
   signal?: AbortSignal;
+  onRateLimit?: (state: { waiting: true; retryAt: number | null } | { waiting: false }) => Promise<void>;
 };
 
 export type ToolCall = {
@@ -305,23 +306,26 @@ const sleep = (ms: number, signal?: AbortSignal) =>
   });
 
 const parseRetryAfter = (value: string | null): number | undefined => {
-  if (!value) return undefined;
+  if (!value?.trim()) return undefined;
   const seconds = Number(value);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
   const at = Date.parse(value);
   return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
 };
 
+export class LlmRateLimitError extends Error {
+  constructor(readonly retryAt: number | null) {
+    super("LLM request rate limited (HTTP 429)");
+  }
+}
+
 // Equal-jitter exponential backoff. The cap/2 floor guarantees a minimum
 // delay so a misbehaving caller loop slows down instead of hammering the
 // upstream while it keeps returning errors.
-const computeBackoffDelay = (
-  attempt: number,
-  retryAfterMs?: number
-): number => {
+const computeBackoffDelay = (attempt: number): number => {
   const cap = Math.min(RETRY_BASE_DELAY_MS * 2 ** attempt, RETRY_MAX_DELAY_MS);
   const jittered = cap / 2 + Math.random() * (cap / 2);
-  return Math.min(Math.max(jittered, retryAfterMs ?? 0), RETRY_MAX_DELAY_MS);
+  return jittered;
 };
 
 // Retry transient failures only; invalid credentials, URLs and request payloads
@@ -335,7 +339,9 @@ const fetchWithBackoff = async (
   url: string,
   init: FetchInit,
   signal?: AbortSignal,
-  observe?: AttemptObserver
+  observe?: AttemptObserver,
+  deadline?: number,
+  onRateLimit?: InvokeParams["onRateLimit"]
 ): Promise<Response> => {
   let lastError: unknown;
 
@@ -351,11 +357,24 @@ const fetchWithBackoff = async (
         const id = response.headers.get("x-request-id") ?? response.headers.get("request-id") ?? "";
         observe({ attempt: attempt + 1, httpStatus: response.status, providerRequestId: /^[a-zA-Z0-9._:/-]{1,160}$/.test(id) ? id : null });
       }
-      if (response.ok || !isRetryableStatus(response.status) || attempt === RETRY_MAX_RETRIES) {
+      if (response.ok || !isRetryableStatus(response.status)) {
         return response;
       }
 
       const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+      const delayMs = Math.max(computeBackoffDelay(attempt), retryAfterMs ?? 0);
+      const now = Date.now();
+      const exhausted = attempt === RETRY_MAX_RETRIES ||
+        (deadline === undefined ? delayMs > RETRY_MAX_DELAY_MS : now + delayMs >= deadline);
+      if (response.status === 429) {
+        const next = now + delayMs;
+        const retryAt = Number.isFinite(next) && next <= 8.64e15 && (!exhausted || retryAfterMs !== undefined) ? next : null;
+        await onRateLimit?.({ waiting: true, retryAt });
+        if (exhausted) {
+          await response.body?.cancel().catch(() => {});
+          throw new LlmRateLimitError(retryAt);
+        }
+      } else if (exhausted) return response;
       try {
         await response.body?.cancel();
       } catch {
@@ -364,9 +383,11 @@ const fetchWithBackoff = async (
       console.warn(
         `LLM request retry ${attempt + 1}/${RETRY_MAX_RETRIES} after status ${response.status}`
       );
-      await sleep(computeBackoffDelay(attempt, retryAfterMs), signal);
+      await sleep(delayMs, signal);
+      if (response.status === 429) await onRateLimit?.({ waiting: false });
     } catch (error) {
-      if (!received) observe?.({ attempt: attempt + 1, httpStatus: null, providerRequestId: null });
+      if (received) throw error;
+      observe?.({ attempt: attempt + 1, httpStatus: null, providerRequestId: null });
       lastError = error;
       if (signal?.aborted) throw error;
       if (attempt === RETRY_MAX_RETRIES) throw error;
@@ -479,7 +500,7 @@ export async function invokeLLM(
         },
         body: JSON.stringify(payload),
       },
-      controller.signal, observe
+      controller.signal, observe, timeout ? Date.now() + Math.min(Number(timeoutMs), 120_000) : undefined, params.onRateLimit
     );
     if (!response.ok) {
       const errorText = await response.text();
@@ -508,7 +529,8 @@ export type ModelsResponse = {
 };
 
 export async function listLLMModels(
-  savedConnection?: LlmConnection
+  savedConnection?: LlmConnection,
+  onRateLimit?: InvokeParams["onRateLimit"]
 ): Promise<ModelsResponse> {
   const connection = savedConnection ?? (await resolveLlmConnection());
   const url = `${connection.baseUrl}/models`;
@@ -522,7 +544,7 @@ export async function listLLMModels(
       {
         headers: { authorization: `Bearer ${connection.apiKey}` },
       },
-      controller.signal
+      controller.signal, undefined, Date.now() + 15_000, onRateLimit
     );
 
     if (!response.ok) {

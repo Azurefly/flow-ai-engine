@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { getAllowedFlowNodeTypes } from "../shared/flow-profile-contract";
+import type { FlowType } from "../shared/workflow-node-contract";
 
 export const draftText = (limit: number) => z.string().trim().min(1).max(limit);
 export const draftProjectId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
@@ -281,19 +283,52 @@ export const workflowInput = z.strictObject({
   edges: z.array(edge).min(1).max(60),
 });
 export type WorkflowInput = z.infer<typeof workflowInput>;
-// Use one flat provider-facing schema, including the same node types the strict parser accepts.
-const types = graphNode.options.flatMap(({ shape }) =>
-  shape.type instanceof z.ZodEnum ? [...shape.type.options] : [shape.type.value]
-) as [string, ...string[]];
-const workflowModelNode = z
-  .strictObject(
-    Object.assign(
-      {},
-      ...graphNode.options.map(variant => variant.shape)
-    ) as z.ZodRawShape
-  )
-  .partial()
-  .extend({ ...base, type: z.enum(types) });
-export const workflowModelInput = workflowInput.extend({
-  nodes: z.array(workflowModelNode).min(2).max(32),
-});
+// Providers receive a flat node schema; the server always parses the strict node union.
+export function workflowModelSchema(flow?: FlowType) {
+  const allowed =
+    flow &&
+    new Set<string>([
+      ...getAllowedFlowNodeTypes(flow),
+      ...(flow === "data" ? [] : ["parallel", "merge"]),
+    ]);
+  const types: string[] = [];
+  const nodeFields: string[] = [];
+  const shapes = graphNode.options.filter(({ shape }) => {
+    const choices =
+      shape.type instanceof z.ZodEnum ? shape.type.options : [shape.type.value];
+    const included = choices.filter(type => !allowed || allowed.has(type));
+    types.push(...included);
+    if (flow && included.length) {
+      const keys = Object.keys(shape).filter(
+        key => key !== "type" && !(key in base)
+      );
+      nodeFields.push(
+        included.join("/") + "：" + (keys.join(", ") || "仅公共字段")
+      );
+    }
+    return included.length > 0;
+  });
+  const node = z
+    .strictObject(
+      Object.assign(
+        {},
+        ...shapes.map(variant => variant.shape)
+      ) as z.ZodRawShape
+    )
+    .partial()
+    .extend({ ...base, type: z.enum(types as [string, ...string[]]) });
+  return workflowInput.extend({
+    flowType: flow ? z.literal(flow) : workflowInput.shape.flowType,
+    nodes: z
+      .array(
+        flow
+          ? node.describe(
+              "公共字段为 id、type、name。按节点类型填写其余字段。\n" +
+                nodeFields.join("\n")
+            )
+          : node
+      )
+      .min(2)
+      .max(32),
+  });
+}

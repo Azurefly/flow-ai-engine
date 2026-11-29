@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { TRPCError } from "@trpc/server";
 import type {
   PoolConnection,
@@ -8,8 +9,10 @@ import type {
 import type { User } from "../drizzle/schema";
 import type {
   AssistantJobPayload,
+  AssistantJobPhase,
   AssistantJobStatus,
 } from "../shared/assistant-job";
+import { readAssistantPhase } from "../shared/assistant-job";
 import { getSharedPool } from "./db";
 import { recordAuthorizationAudit } from "./iam-service";
 import {
@@ -44,21 +47,26 @@ async function jobTransaction<T>(
   }
 }
 const leaseSeconds = 30;
+export const assistantJobUpdates = new EventEmitter();
 const busy = (message: string) => new TRPCError({ code: "CONFLICT", message });
 const denied = () =>
   new TRPCError({ code: "FORBIDDEN", message: "当前账号或工具授权已变化。" });
 const timestamp = (value: unknown) =>
   value == null ? null : new Date(Number(value)).toISOString();
 const publicColumns = "id,sessionId,requestId,payloadHash,baseRevision,status,failureCode,attempts,actionName,actionKey,reviewNote,payloadJson->>'$._target' AS targetRef," +
+  "payloadJson->>'$._phase' AS progressPhase,payloadJson->>'$._retryAt' AS retryMs," +
   "UNIX_TIMESTAMP(createdAt)*1000 AS queuedMs,UNIX_TIMESTAMP(startedAt)*1000 AS startedMs," +
   "UNIX_TIMESTAMP(finishedAt)*1000 AS finishedMs,UNIX_TIMESTAMP(reviewedAt)*1000 AS reviewedMs";
 
 function publicJob(row: RowDataPacket, legacy = false) {
+  const phase = row.status === "running" ? readAssistantPhase(row.progressPhase) : null;
   return {
     id: String(row.id),
     sessionId: String(row.sessionId),
     requestId: String(row.requestId),
     status: row.status as AssistantJobStatus,
+    phase,
+    retryAt: phase === "rate_limited" || row.failureCode === "model_rate_limited" ? timestamp(row.retryMs) : null,
     failureCode: (row.failureCode as string | null) ?? null,
     baseRevision: Number(row.baseRevision),
     attempts: Number(row.attempts ?? 0),
@@ -262,7 +270,7 @@ export async function claimAssistantJob(
     );
     const token = randomUUID();
     await connection.execute(
-      "UPDATE assistant_turn_job SET status='running',startedAt=COALESCE(startedAt,NOW(3)),leaseToken=?,leaseUntil=TIMESTAMPADD(SECOND,?,NOW(3)),attempts=attempts+1 WHERE id=?",
+      "UPDATE assistant_turn_job SET status='running',startedAt=COALESCE(startedAt,NOW(3)),leaseToken=?,leaseUntil=TIMESTAMPADD(SECOND,?,NOW(3)),attempts=attempts+1,payloadJson=JSON_REMOVE(payloadJson,'$._phase','$._retryAt') WHERE id=?",
       [token, leaseSeconds, row.id]
     );
     return {
@@ -292,6 +300,16 @@ export async function renewAssistantLease(lease: AssistantLease) {
 }
 
 export class LostAssistantLease extends Error {}
+
+export async function setAssistantJobPhase(lease: AssistantLease, phase: AssistantJobPhase, retryAt?: number | null) {
+  const [updated] = await getSharedPool().execute<ResultSetHeader>(
+    "UPDATE assistant_turn_job SET payloadJson=JSON_MERGE_PATCH(payloadJson,JSON_OBJECT('_phase',?,'_retryAt',?))" +
+      " WHERE id=? AND status='running' AND leaseToken=? AND leaseUntil>NOW(3)",
+    [phase, retryAt ?? null, lease.id, lease.token]
+  );
+  if (!updated.affectedRows) throw new LostAssistantLease();
+  assistantJobUpdates.emit(lease.id);
+}
 
 async function ownedSession(
   connection: PoolConnection,

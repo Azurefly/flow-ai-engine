@@ -4,7 +4,7 @@ import { ArrowUp, ArrowUpRight, Plus } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { parseConsoleRoute } from "@shared/console-route";
 import { newOperationUuid, newResourceRequestKey } from "@shared/resource-creation";
-import { assistantJobActive, assistantJobErrors, assistantJobLabels } from "@shared/assistant-job";
+import { assistantJobActive, assistantJobErrors, assistantJobLabels, assistantPhaseLabels, readAssistantPhase, type AssistantJobProgress } from "@shared/assistant-job";
 import { assistantScopeRoute, assistantStorageKey, sameAssistantScope, type AssistantObjectFocus } from "@shared/assistant-scope";
 import type { AssistantConfig, AssistantMessage } from "../../../server/assistant-store";
 import type {
@@ -152,13 +152,48 @@ function ScopedAssistantChat({
   const enqueue = trpc.assistant.enqueue.useMutation();
   const cancelJob = trpc.assistant.cancelJob.useMutation();
   const requestId = attempt?.sessionId === sessionId ? attempt.key : undefined;
+  const utils = trpc.useUtils();
+  const [stream, setStream] = useState<{ sessionId: string; requestId: string; progress: AssistantJobProgress } | null>(null);
   const job = trpc.assistant.job.useQuery({ sessionId, requestId }, {
     enabled: Boolean(sessionId && session && !foreignScope), retry: false,
-    refetchInterval: query => assistantJobActive(query.state.data?.status) ? 1500 :
+    refetchInterval: query => assistantJobActive(query.state.data?.status) ?
+      (stream?.sessionId === sessionId && stream.requestId === query.state.data?.requestId ? false : 1500) :
       query.state.data?.status === "needs_review" ? 10_000 :
       (!query.state.data && requestId && attempt && Date.now() < attempt.until ? 3500 : false),
   });
-  const background = foreignScope ? undefined : job.data;
+  const background = foreignScope || current.isError || job.isError ? undefined : job.data;
+  const activeRequestId = assistantJobActive(background?.status) ? background?.requestId : undefined;
+  const live = stream?.sessionId === sessionId && stream.requestId === activeRequestId ? stream.progress : null;
+  useEffect(() => {
+    if (!sessionId || !activeRequestId || typeof EventSource === "undefined") return;
+    const source = new EventSource("/api/assistant/jobs/" + encodeURIComponent(sessionId) + "/" + encodeURIComponent(activeRequestId) + "/events");
+    source.onmessage = event => {
+      let next: AssistantJobProgress;
+      try { next = JSON.parse(event.data); } catch { return; }
+      if (!next || !Object.hasOwn(assistantJobLabels, next.status)) return;
+      if (!assistantJobActive(next.status)) {
+        source.close();
+        setStream(null);
+        void utils.assistant.job.invalidate({ sessionId });
+        void utils.assistant.get.invalidate({ sessionId });
+        return;
+      }
+      setStream({ sessionId, requestId: activeRequestId, progress: {
+        status: next.status, phase: readAssistantPhase(next.phase), retryAt: next.retryAt,
+      } });
+    };
+    source.onerror = () => setStream(null);
+    source.addEventListener("unavailable", () => {
+      source.close();
+      setStream(null);
+      void utils.assistant.job.invalidate({ sessionId });
+      void utils.assistant.get.invalidate({ sessionId });
+    });
+    return () => { source.close(); setStream(null); };
+  }, [sessionId, activeRequestId, utils]);
+  const phase = live ? live.phase : background?.phase;
+  const retryAt = live ? live.retryAt : background?.retryAt;
+  const displayedStatus = live?.status ?? background?.status;
   const recovering = Boolean(
     !foreignScope && attempt && sessionId === attempt.sessionId && !locked.current
   );
@@ -171,10 +206,9 @@ function ScopedAssistantChat({
       enabled: recovering,
       retry: false,
       refetchInterval: () =>
-        recovering && attempt && Date.now() < attempt.until ? 3500 : false,
+        recovering && !live && attempt && Date.now() < attempt.until ? 3500 : false,
     }
   );
-  const utils = trpc.useUtils();
   const projectId = sessionId
     ? session?.context.projectId
     : (attempt?.start?.context ?? context).projectId;
@@ -584,11 +618,13 @@ function ScopedAssistantChat({
           </section>
         )}
         {background && (assistantJobActive(background.status) || background.status === "needs_review" || background.reviewedAt ||
-          (background.status === "failed" && background.baseRevision === session?.revision)) && (
+          (background.status === "failed" && (background.baseRevision === session?.revision ||
+            (session?.status === "failed" && background.baseRevision + 1 === session.revision)))) && (
           <section className="assistant-note" aria-label="后台回合">
-            <p role="status">{assistantJobLabels[background.status]} {assistantJobErrors[background.failureCode ?? ""]}</p>
+            <p role="status">{phase ? assistantPhaseLabels[phase] : assistantJobLabels[displayedStatus ?? background.status]} {assistantJobErrors[background.failureCode ?? ""]}
+              {retryAt && Date.parse(retryAt) > Date.now() && " 建议重试时间 " + new Date(retryAt).toLocaleTimeString("zh-CN", { hour12: false })}</p>
             <small>请求号 {background.requestId}{background.evidence ? " · 核对记录 " + background.evidence : ""}</small>
-            {!foreignScope && background.status === "queued" && <button type="button" className="assistant-link" disabled={cancelJob.isPending}
+            {!foreignScope && displayedStatus === "queued" && <button type="button" className="assistant-link" disabled={cancelJob.isPending}
               onClick={() => void cancelJob.mutateAsync({ sessionId, requestId: background.requestId })
                 .catch(cause => setError(cause.message)).finally(() => void utils.assistant.job.invalidate({ sessionId }))}>取消排队</button>}
           </section>
