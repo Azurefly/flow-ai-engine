@@ -148,8 +148,12 @@ function requestsDraft(text: string) {
 }
 
 function namedDraftFlow(text: string) {
-  const labels = { data: /数据(?:流|流程)|data\s*flow/i, state: /状态(?:流|流程)|state\s*(?:flow|workflow)/i, control: /(?:主控|控制)(?:流|流程)|control\s*(?:flow|workflow)/i };
-  const matches = (Object.keys(labels) as (keyof typeof labels)[]).filter(key => labels[key].test(text));
+  // A control draft can call a published state workflow. An explicit draft
+  // type identifies the graph being authored even when its child has another type.
+  const named = text.match(/(?:数据|状态|主控|控制)(?:工作|父)?(?:流程|流)\s*(?:的)?(?:草稿|初稿)|(?:data|state|control)\s*(?:workflow|flow)\s+draft\b/gi);
+  const subject = named?.join(" ") ?? text;
+  const labels = { data: /数据(?:工作)?流|data\s*(?:workflow|flow)/i, state: /状态(?:工作)?流|state\s*(?:flow|workflow)/i, control: /(?:主控|控制)(?:工作|父)?流|control\s*(?:flow|workflow)/i };
+  const matches = (Object.keys(labels) as (keyof typeof labels)[]).filter(key => labels[key].test(subject));
   return matches.length === 1 ? matches[0] : undefined;
 }
 
@@ -181,6 +185,7 @@ const draftBehavior = [
   "数据流程选择 data。用 start 开始，再用 source 绑定本项目已有资产，至少有一个 end 或 output 终点。客户未给出可确定的源数据时先询问，禁止编造资产名或 ID。用户只要空白起止模板时可直接生成两个节点。",
   '数据节点额外字段直接写在各节点对象内。例：{"id":"orders","type":"source","name":"读订单","asset":"订单样本"}，{"id":"paid","type":"filter","name":"筛选","field":"status","operator":"equals","value":"paid"}，{"id":"totals","type":"aggregate","name":"汇总","groupBy":["region"],"metrics":[{"name":"total","operation":"sum","field":"amount"}]}。连线用 {"from":"orders","to":"paid"}。',
   "保留退回次数、每个办理结果、并行汇合、子流程和每个数据来源。工具返回诊断时按提示修正，不能为绕过预检删减步骤或更改审批人。需要名单、子流程或资产字段时使用已授权的工作台查询。不要猜测实际业务枚举值。",
+  "客户已指明要调用的已发布子流程全名时，把该名称填入 subflow.childWorkflow，工具会在本项目解析并固定真实版本。缺少名称或工具报告歧义时再查询或追问。",
 ].join("\n");
 const workspaceBehavior = [
   "设计检查用 workflow.checkDraft；运行预检用 workflow.preflight；用 workflow.versions 选取真实版本后调用 workflow.compareVersions。",
@@ -336,6 +341,9 @@ export async function runAssistantTurn(
     const summarizeReads = step === maxToolRounds && hasReadEvidence && !pending;
     if (step === maxToolRounds && !summarizeReads) break;
     const finalStep = Boolean(pending) || summarizeReads;
+    const reserveDraft = draftRequest && !finalStep && (repairDraft || step === maxToolRounds - 1 ||
+      (step === maxToolRounds - 2 && hasReadEvidence && draftAttempts === 0));
+    const offeredTools = reserveDraft ? tools.filter(tool => tool.function.name === "createWorkflowDraft") : tools;
     let response: InvokeResult;
     try {
       const remaining = deadline - Date.now();
@@ -344,8 +352,8 @@ export async function runAssistantTurn(
         messages: summarizeReads
           ? [...messages, { role: "user", content: "请根据本轮工具已经返回的结果直接答复。只说明已核实的事实，指出仍缺的信息。" }]
           : [...messages],
-        tools,
-        ...(repairDraft ? { toolChoice: { name: "createWorkflowDraft" } } : finalStep ? { toolChoice: "none" } : {}),
+        tools: offeredTools,
+        ...(reserveDraft ? { toolChoice: { name: "createWorkflowDraft" } } : finalStep ? { toolChoice: "none" } : {}),
         maxTokens: 4096,
         timeoutMs: Math.min(45_000, remaining),
         signal: execution?.signal,
@@ -405,7 +413,7 @@ export async function runAssistantTurn(
             deferred: true,
             message: "请先完成当前待确认或补充信息的步骤。",
           };
-        else if (!tools.some(tool => tool.function.name === name))
+        else if (!offeredTools.some(tool => tool.function.name === name))
           throw new TRPCError({ code: "FORBIDDEN", message: "此工具未授权。" });
         else {
           toolError = "";

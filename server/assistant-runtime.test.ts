@@ -97,6 +97,26 @@ describe("Agent conversation execution with scripted model responses", () => {
     expect(JSON.stringify(schema)).not.toContain("approvalMode");
     expect(deps.model).toHaveBeenCalledTimes(2);
   });
+  it("控制草稿包含状态子流程时使用父流程契约，并在查询后留出校验和修正回合", async () => {
+    const read = reply("", { name: "searchWorkflows", args: {} });
+    const draft = reply("", { name: "createWorkflowDraft", args: { flowType: "control" } });
+    const deps = scripted(read, read, read, draft, draft);
+    const result = { kind: "read", message: "已查询可调用的子流程。", result: [], links: [] };
+    deps.prepare.mockResolvedValueOnce(result).mockResolvedValueOnce(result).mockResolvedValueOnce(result)
+      .mockRejectedValueOnce(new TRPCError({ code: "BAD_REQUEST", message: "需修正并行汇合节点。" }))
+      .mockResolvedValueOnce({ kind: "proposal", proposal });
+    const change = await runAssistantTurn(actor, session, "创建一个并行审批控制流程草稿，之后调用已发布的状态流程「验收子单」。", deps);
+    expect(change.task.status).toBe("waiting_confirmation");
+    const turns = deps.model.mock.calls.map(([input]) => input);
+    const schema = turns[0].tools?.find(tool => tool.function.name === "createWorkflowDraft")?.function.parameters;
+    expect(JSON.stringify(schema)).toContain("childWorkflow");
+    expect(JSON.stringify(schema)).not.toContain("derivedFields");
+    for (const turn of turns.slice(3)) {
+      expect(turn.tools?.map(tool => tool.function.name)).toEqual(["createWorkflowDraft"]);
+      expect(turn.toolChoice).toEqual({ name: "createWorkflowDraft" });
+    }
+    expect(JSON.stringify(turns[4].messages)).toContain("需修正并行汇合节点");
+  });
   it("提供服务器时刻和用户时区供相对日期统计使用", async () => {
     const deps = scripted(reply("查询时间范围"));
     await runAssistantTurn(actor, session, "昨天的统计", deps, undefined, undefined, "Asia/Singapore");
