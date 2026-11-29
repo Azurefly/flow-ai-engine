@@ -365,15 +365,29 @@ async function revokeIdentity(fixture) {
       ?.id,
     fixture.disabledUserId
   );
-  const details = await request("iam.userAuthorizationDetails", {
-    userId: fixture.disabledUserId,
-  });
-  for (const role of details.directRoles.filter(
-    item => item.roleCode === fixture.identityRoleCode
-  )) {
+  // The normal authorization view filters by the current time. Cleanup must
+  // also revoke the fixture's grant if a clock adjustment makes it pending.
+  const { default: mysql } = await import("mysql2/promise");
+  const connection = await mysql.createConnection(process.env.DATABASE_URL);
+  let grants;
+  try {
+    [grants] = await connection.query(
+      `SELECT ra.id,ra.userId,ra.scopeType,ra.scopeId
+         FROM role_assignment ra JOIN iam_role r ON r.id=ra.roleId
+        WHERE r.code=? AND r.name=? AND r.scope='system' AND r.isSystem=0
+          AND ra.revokedAt IS NULL`,
+      [fixture.identityRoleCode, "临时身份管理员_" + fixture.tag]
+    );
+  } finally {
+    await connection.end();
+  }
+  for (const grant of grants) {
+    assert.equal(Number(grant.userId), fixture.disabledUserId);
+    assert.equal(grant.scopeType, "system");
+    assert.equal(grant.scopeId, null);
     await request(
       "iam.revokeRoleAssignment",
-      { assignmentId: role.assignmentId },
+      { assignmentId: grant.id },
       true
     );
   }
@@ -414,7 +428,20 @@ async function grantIdentity(fixture) {
     { userId: fixture.disabledUserId, roleCode: fixture.identityRoleCode },
     true
   );
-  console.log(JSON.stringify({ fixture }));
+  // The grant response acknowledges the write. Check the read path before
+  // starting browser navigation that may redirect if this grant is still pending.
+  const deadline = performance.now() + 20000;
+  while (performance.now() < deadline) {
+    const details = await request("iam.userAuthorizationDetails", {
+      userId: fixture.disabledUserId,
+    });
+    if (details.directRoles.some(role => role.roleCode === fixture.identityRoleCode)) {
+      console.log(JSON.stringify({ fixture }));
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error("测试账号的身份管理授权未在预期时间内生效。");
 }
 
 async function setup(intent) {

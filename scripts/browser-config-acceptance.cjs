@@ -1078,6 +1078,16 @@ function executable() {
       await page
         .getByRole("button", { name: "登录流程引擎", exact: true })
         .click();
+      await accountMenu(page).waitFor();
+      const identityEntry = page.getByRole("link", { name: "用户与权限", exact: true });
+      if (!(await identityEntry.isVisible())) {
+        // Login can read the grant while the isolated database clock has moved
+        // backwards. Refresh the signed-in account before testing its deep link.
+        await expect(async () => {
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await expect(identityEntry).toBeVisible({ timeout: 1000 });
+        }).toPass({ timeout: 20000 });
+      }
       await page.goto(`${base}#/system/config`, { waitUntil: "domcontentloaded" });
       await page
         .getByRole("button", { name: "新增用户", exact: true })

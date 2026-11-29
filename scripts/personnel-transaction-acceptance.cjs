@@ -467,6 +467,15 @@ function assertAllSucceeded(results, label) {
       { userId: fixture.disabledUserId, roleCode: fixture.identityRoleCode },
       true
     );
+    await poll("restored IAM permission", async () => {
+      try {
+        await delegate("iam.userDirectory", { offset: 0, limit: 1 });
+        return true;
+      } catch (error) {
+        if (error.status !== 403) throw error;
+        return false;
+      }
+    }, Boolean);
     await dialog.getByRole("button", { name: "创建账号", exact: true }).click();
     await expect(dialog).toBeHidden();
     report({
