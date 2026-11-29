@@ -7,7 +7,7 @@ import { normalizeReferenceRouterConfig } from "./reference-router-config";
 import { readAggregateConfig } from "./dataflow-aggregate-config";
 import { validateDataflowFields } from "./dataflow-field-config";
 import { dataflowFilter, filterOperators } from "./dataflow-filter";
-import { dataflowReadLimit } from "./dataflow-read-limit";
+import { dataflowReadLimit, maxDataflowReadRows } from "./dataflow-read-limit";
 import { assertTaskFormSchema } from "./task-form";
 import { nodeNumberDraftError, parseNodeNumberDraft } from "./node-number-input";
 
@@ -368,10 +368,10 @@ const readLimitField: NodeField = {
   label: "读取行数上限",
   kind: "number",
   min: 1,
-  max: 1000,
+  max: maxDataflowReadRows,
   step: 1,
   emptyHint: "留空读取最多 1000 行",
-  help: "留空读取最多 1000 行；可填写 1 至 1000 的整数，达到上限后停止读取。",
+  help: `留空读取最多 1000 行，可填写 1 至 ${maxDataflowReadRows} 的整数。`,
 };
 const connectorVersionField: NodeField = {
   key: "connectorVersionId", label: "固定资源版本", kind: "text",
@@ -385,7 +385,7 @@ const sourceReadFields: NodeField[] = [
     kind: "json",
     help: "留空读取全部字段。",
   },
-  { ...readLimitField, key: "limit", emptyHint: "留空读取最多 200 行", help: "留空读取最多 200 行；可填写 1 至 1000 的整数。" },
+  { ...readLimitField, key: "limit", emptyHint: "留空读取最多 200 行", help: `留空读取最多 200 行，可填写 1 至 ${maxDataflowReadRows} 的整数。` },
 ];
 
 const referenceHttpDefaultConfig = {
@@ -1038,7 +1038,7 @@ export const FLOW_NODE_DEFINITIONS: Record<FlowNodeType, FlowNodeDefinition> = {
   form: {
     type: "form",
     label: "表单节点",
-    description: "定义流程实例需要提交的字段",
+    description: "定义独立表单的字段。办理人在审批时填写的信息可直接配置在办理节点的任务表单中。",
     flowTypes: ["state", "control"],
     defaultConfig: { fields: [] },
     fields: [
@@ -1559,7 +1559,7 @@ export const FLOW_NODE_DEFINITIONS: Record<FlowNodeType, FlowNodeDefinition> = {
   },
   map: {
     type: "map",
-    label: "字段映射",
+    label: "保留字段",
     description: "选择输出字段并限制行数",
     flowTypes: ["data"],
     defaultConfig: { columns: [], limit: 200 },
@@ -1601,14 +1601,14 @@ export const FLOW_NODE_DEFINITIONS: Record<FlowNodeType, FlowNodeDefinition> = {
   derive: {
     type: "derive",
     label: "派生",
-    description: "基于安全常量或字段引用生成新字段",
+    description: "用固定值、字段引用或两列计算生成新字段",
     flowTypes: ["data"],
     defaultConfig: { fields: [] },
     fields: [
       {
         key: "fields",
         label: "派生字段",
-        help: "为新字段选择当前行中的数据，或填写固定内容。",
+        help: "选择固定值、当前行字段、两列算术或文本拼接。",
         kind: "json",
         required: true,
       },

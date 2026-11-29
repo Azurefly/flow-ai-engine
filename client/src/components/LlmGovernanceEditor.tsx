@@ -83,25 +83,27 @@ export function LlmGovernanceEditor({
         </span>
       </label>
       <div className={field}>
-        <span>单次调用费用上限（微货币单位）</span>
+        <span>单次调用费用上限（定价货币）</span>
         <NodeNumberInput
           field={{
             label: "单次调用费用上限",
-            min: 1,
-            max: 1_000_000_000_000,
-            step: 1,
+            min: 0.000001,
+            max: 1_000_000,
+            step: 0.000001,
+            decimalPlaces: 6,
             emptyHint: "留空不设置节点费用上限",
           }}
-          value={config.maxCostMicros}
+          value={typeof config.maxCostMicros === "number" ? config.maxCostMicros / 1_000_000 : config.maxCostMicros}
           disabled={disabled}
           className={control}
-          onChange={next =>
-            set("maxCostMicros", next === "" ? undefined : next)
-          }
+          onChange={next => {
+            if (next === "") return set("maxCostMicros", undefined);
+            const micros = Math.round(Number(next) * 1_000_000);
+            set("maxCostMicros", typeof next === "number" && micros / 1_000_000 === next ? micros : String(next));
+          }}
         />
         <p className="font-normal text-muted-foreground">
-          1,000,000 微单位等于模型定价目录中的 1
-          货币单位。配置上限前，部署管理员需提供可信模型价格。
+          使用模型定价目录的货币单位。输入 0.05 即每次调用最多花费 0.05，最多保留六位小数。
         </p>
       </div>
       <label className={field}>

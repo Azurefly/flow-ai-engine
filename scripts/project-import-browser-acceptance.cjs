@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 const {
   base: origin,
   username,

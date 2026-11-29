@@ -8,7 +8,7 @@ const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
 // All real HTTP and browser traffic is restricted to the designated remote app.
 const base = acceptanceTarget(process.env) + "/";
@@ -414,7 +414,7 @@ async function verify(page, reproduction) {
         { timeout: 30000 }
       );
       response.catch(() => {});
-      await page.getByRole("button", { name: /^保存画布/ }).click();
+      await page.getByRole("button", { name: /^保存草稿$/ }).click();
       await poll(
         "save blocked on the isolated project row",
         () => sql("waiter"),
@@ -451,11 +451,11 @@ async function verify(page, reproduction) {
           row.request().method() === "POST" &&
           row.url().includes("workflow.update")
       );
-      await page.getByRole("button", { name: /^保存画布/ }).click();
+      await page.getByRole("button", { name: /^保存草稿$/ }).click();
       assert.equal((await saved).status(), 200);
     }
     await expect(
-      page.getByRole("button", { name: /^保存画布/ })
+      page.getByRole("button", { name: /^保存草稿$/ })
     ).toBeDisabled();
     assert.equal(
       (await owner("workflow.get", { id: flow.id })).definition.nodes.find(

@@ -8,7 +8,7 @@ const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
 // All real HTTP and browser traffic is restricted to the designated remote app.
 const base = acceptanceTarget(process.env) + "/";

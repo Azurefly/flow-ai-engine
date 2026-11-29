@@ -5,6 +5,7 @@ const root = path.resolve(import.meta.dirname);
 
 export default defineConfig({
   root,
+  esbuild: { jsx: "automatic" },
   resolve: {
     alias: {
       "@": path.resolve(root, "client", "src"),
@@ -19,6 +20,7 @@ export default defineConfig({
       "server/**/*.spec.ts",
       "shared/**/*.test.ts",
       "shared/**/*.spec.ts",
+      "client/src/**/*.test.tsx",
     ],
     exclude: ["server/**/*.integration.test.ts"],
   },

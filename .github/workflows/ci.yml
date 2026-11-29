@@ -48,8 +48,10 @@ jobs:
         env:
           DATABASE_URL: mysql://flow_ci:runner-fixture-only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/flow_ci
         run: |
-          pnpm exec drizzle-kit migrate
-          pnpm exec drizzle-kit migrate
+          node scripts/migrate-db.mjs &
+          first=$!
+          node scripts/migrate-db.mjs
+          wait "$first"
       - name: MySQL 集成回归
         env:
           DATABASE_URL: mysql://flow_ci:runner-fixture-only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/flow_ci
@@ -60,3 +62,23 @@ jobs:
           export FLOW_LLM_ENCRYPTION_KEY="$(openssl rand -hex 32)"
           pnpm test:integration:mysql
       - run: pnpm build
+      - name: 浏览器验证六个工作区、全部节点检查器及真实画布操作
+        env:
+          DATABASE_URL: mysql://flow_ci:runner-fixture-only@127.0.0.1:${{ job.services.mysql.ports[3306] }}/flow_ci
+          FLOW_ACCEPTANCE_BASE_URL: http://127.0.0.1:18843
+          FLOW_ACCEPTANCE_CONFIRM_WRITES: http://127.0.0.1:18843
+          FLOW_LISTEN_HOST: 127.0.0.1
+          PORT: 18843
+          FLOW_BOOTSTRAP_ADMIN_USERNAME: ui_ci_admin
+        run: |
+          npm ci --prefix tests/automation/e2e
+          tests/automation/e2e/node_modules/.bin/playwright install --with-deps chromium
+          export JWT_SECRET="$(openssl rand -hex 32)"
+          export FLOW_BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          export FLOW_LLM_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          export FLOW_ARTIFACT_DIR="$RUNNER_TEMP/ui-artifacts"
+          NODE_ENV=production node dist/index.js > "$RUNNER_TEMP/ui-app.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry 30 --retry-delay 1 --retry-connrefused "$FLOW_ACCEPTANCE_BASE_URL/readyz" >/dev/null
+          node --import tsx scripts/evaluation-editor-acceptance.cjs

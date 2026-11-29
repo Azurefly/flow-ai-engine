@@ -4,7 +4,7 @@ Flow AI Engine 是一个面向业务流程、自动化编排和数据处理的�
 
 完整系统可在电脑浏览器中使用。[控制台界面](#控制台界面) · [项目演示](#项目演示) · [GitHub 发布包](https://github.com/Azurefly/flow-ai-engine/releases/latest) · [部署说明](docs/deployment-linux-docker.md) · [发布验收报告](docs/development/optimization/PRODUCT-RELEASE.md)
 
-> **使用限制：仅限非商业用途。未经著作权人事先书面授权，不得用于商业开发、商业项目交付、收费服务或商业运营。修改代码、二次开发、重新打包或更换名称均不免除这一限制。** 完整条款见 [LICENSE](LICENSE)。
+> **使用范围以现有非商业许可为准。** 商业开发、项目商业交付、收费服务，以及企业内部经营、生产或管理使用，均须事先获得著作权人的书面授权。二次开发、重新打包或更名后仍适用相同条款。[完整许可](LICENSE)
 
 ## 控制台界面
 

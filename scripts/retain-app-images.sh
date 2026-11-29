@@ -6,6 +6,10 @@ set -Eeuo pipefail
   exit 1
 }
 protected="$(sudo -n docker ps -aq | xargs -r sudo -n docker inspect --format '{{.Image}}' | sort -u)"
+if [[ -n "${1:-}" ]]; then
+  [[ "$1" =~ ^sha256:[a-f0-9]{64}$ && "$(sudo -n docker image inspect --format '{{.Id}}' "$1")" == "$1" ]] || exit 1
+  protected+=$'\n'"$1"
+fi
 images="$(sudo -n docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' --filter reference='flow-ai-engine:*')"
 removed=0
 preserved=0

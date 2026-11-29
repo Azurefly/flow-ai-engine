@@ -1,16 +1,16 @@
-const { acceptanceTarget, acceptanceSsh } = require("./acceptance-target.cjs");
-const fixtureSsh = acceptanceSsh(process.env);
+const { acceptanceTarget } = require("./acceptance-target.cjs");
+const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
-// All real HTTP and browser traffic is restricted to the designated remote app.
+// All real HTTP and browser traffic is restricted to the designated acceptance app.
 const base = acceptanceTarget(process.env) + "/";
 const tag = "uiconfig_" + randomBytes(6).toString("hex");
 const credentials = suffix => ({
@@ -30,20 +30,7 @@ const report = value => console.log(JSON.stringify(value));
 
 function remote(intent) {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ssh",
-      [
-        "-i",
-        fixtureSsh.key,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        fixtureSsh.target,
-        "sudo -n docker exec -i " + fixtureSsh.app + " node --input-type=module -",
-      ],
-      { windowsHide: true }
-    );
+    const child = startFixture();
     let stdout = "",
       stderr = "";
     child.stdout.on("data", chunk => {
@@ -276,10 +263,10 @@ async function poll(description, read, accept, timeout = 20000) {
           .nth(1)
           .click();
         await dialog
-          .getByLabel("一行样本第 1 行字段名", { exact: true })
+          .getByLabel("首行样本第 1 行字段名", { exact: true })
           .fill("order_id");
         await dialog
-          .getByLabel("一行样本第 1 行样本值", { exact: true })
+          .getByLabel("首行样本第 1 行样本值", { exact: true })
           .fill("draft-order-7");
       }
       if (spec.key === "plugins")
@@ -411,7 +398,7 @@ async function poll(description, read, accept, timeout = 20000) {
       exact: true,
     });
     for (const action of [
-      page.getByRole("tab", { name: "流程仓库", exact: true }),
+      page.getByRole("link", { name: "流程仓库", exact: true }),
       page.getByRole("button", { name: "退出", exact: true }),
     ]) {
       await action.click();
@@ -473,7 +460,7 @@ async function poll(description, read, accept, timeout = 20000) {
           dialog.getByLabel("字段结构第 1 行字段名", { exact: true })
         ).toHaveValue("order_id");
         await expect(
-          dialog.getByLabel("一行样本第 1 行样本值", { exact: true })
+          dialog.getByLabel("首行样本第 1 行样本值", { exact: true })
         ).toHaveValue("draft-order-7");
       }
       const response = page.waitForResponse(
@@ -521,7 +508,7 @@ async function poll(description, read, accept, timeout = 20000) {
     await focusRefresh();
     await expect(retry).toBeVisible();
     await expect(page.locator("[data-resource-center]")).toHaveCount(0);
-    await page.getByRole("tab", { name: "流程仓库", exact: true }).click();
+    await page.getByRole("link", { name: "流程仓库", exact: true }).click();
     await expect(leave).toHaveCount(0);
     await expect(retry).toBeVisible();
     failReads = false;
@@ -581,7 +568,7 @@ async function poll(description, read, accept, timeout = 20000) {
     await expect(page.getByLabel("密码", { exact: true })).toBeVisible();
     await signIn(memberLogin, false);
     await expect(
-      page.getByRole("tab", { name: "系统配置", exact: true })
+      page.getByRole("link", { name: "系统配置", exact: true })
     ).toHaveCount(0);
     await page
       .getByRole("button", { name: "资源配置中心", exact: true })

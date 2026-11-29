@@ -1,23 +1,21 @@
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-
-const source = readFileSync(
-  new URL("./p2-service.ts", import.meta.url),
-  "utf8"
-);
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { connectorAllowedHost } from "./dataflow-execution";
+import { prepareReadOnlyDataflowSql } from "./dataflow-sql-binding";
 
 describe("dataflow connector contract", () => {
-  it("requires verified external sources and keeps the connector read-only", () => {
-    expect(source).toContain('source.status !== "verified"');
-    expect(source).toContain("DATA_CONNECTOR_ALLOWED_HOSTS");
-    expect(source).toContain("SELECT ${projection} FROM");
-    expect(source).toContain("prepareReadOnlyDataflowSql");
-    expect(source).toContain("mysql_read_connector");
+  afterEach(() => vi.unstubAllEnvs());
+  it("only allows configured read connector hosts", () => {
+    vi.stubEnv("DATA_CONNECTOR_ALLOWED_HOSTS", " mysql,reporting ");
+    expect(connectorAllowedHost("reporting")).toBeTruthy();
+    expect(connectorAllowedHost("unconfigured")).toBeFalsy();
   });
 
   it("binds named SQL parameters instead of interpolating values", () => {
-    expect(source).toContain("connection.execute<mysql.RowDataPacket[]>");
-    expect(source).toContain("NO_BACKSLASH_ESCAPES");
-    expect(source).toContain("AS _flow_query LIMIT ${limit}");
+    const query = "SELECT ':literal' AS label, :amount AS amount, :amount AS repeated";
+    for (const sqlMode of [false, true]) {
+      expect(prepareReadOnlyDataflowSql(query, { amount: 45 }, sqlMode)).toEqual({
+        sql: "SELECT ':literal' AS label, ? AS amount, ? AS repeated", values: [45, 45],
+      });
+    }
   });
 });

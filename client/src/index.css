@@ -186,8 +186,7 @@
   --aiflow-leading-dialog-title: 1.625rem;
   --aiflow-leading-page-title: 1.75rem;
   --aiflow-leading-display: 2rem;
-  --aiflow-page-gutter: 1.5rem;
-  --aiflow-content-max: 1440px;
+  --aiflow-page-gutter: clamp(16px, 2vw, 28px);
   --aiflow-section-gap: 1rem;
   --aiflow-subnav-width: 192px;
   --workspace-header-height: 56px;
@@ -689,11 +688,6 @@ h2 {
   line-height: 1.15;
 }
 
-/* Business lists keep a readable density within a shared rounded surface. */
-[data-aiflow-business-center] > div {
-  max-width: var(--aiflow-content-max);
-}
-
 [data-aiflow-business-center] > div > div:first-child {
   min-height: 48px;
   margin-bottom: 18px;
@@ -734,8 +728,6 @@ h2 {
 .aiflow-page-content {
   width: 100%;
   min-width: 0;
-  max-width: var(--aiflow-content-max);
-  margin-inline: auto;
 }
 .aiflow-split-layout {
   align-items: start;
@@ -754,8 +746,7 @@ h2 {
   background: var(--background);
 }
 [data-aiflow-project-workspace] > section > div {
-  max-width: var(--aiflow-content-max);
-  margin-inline: auto;
+  min-width: 0;
 }
 [data-aiflow-project-workspace] > aside > div:first-child {
   padding: 16px 12px;
@@ -785,7 +776,6 @@ h2 {
 }
 
 [data-aiflow-system-config] > div {
-  max-width: var(--aiflow-content-max);
   min-height: calc(
     100dvh - var(--workspace-header-height) - 2 * var(--aiflow-page-gutter)
   );
@@ -1060,10 +1050,6 @@ h2 {
 /* Repository columns share surfaces while retaining independent scroll areas. */
 [data-aiflow-warehouse] {
   background: var(--background);
-}
-
-[data-aiflow-warehouse] > div {
-  max-width: var(--aiflow-content-max);
 }
 
 [data-aiflow-warehouse] > div > div:first-child {

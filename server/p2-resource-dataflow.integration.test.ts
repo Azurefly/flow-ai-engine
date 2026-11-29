@@ -733,7 +733,7 @@ describe("P2 项目数据资源与数据流", () => {
       const batchWorkflowId = (
         await owner.project.createWorkflow({
           projectId,
-          name: "完整500行执行与450行映射",
+          name: "完整万行执行与450行映射",
           flowType: "data",
           definition: {
             ...definition,
@@ -742,12 +742,12 @@ describe("P2 项目数据资源与数据流", () => {
               {
                 id: "sql",
                 type: "edit_sql",
-                name: "查询500行",
+                name: "查询一万行",
                 position: { x: 180, y: 0 },
                 config: {
                   datasourceId: mysqlSourceId,
-                  sql: `SELECT hundreds.n*100+tens.n*10+ones.n+1 AS n FROM (${digits}) hundreds CROSS JOIN (${digits}) tens CROSS JOIN (${digits}) ones WHERE hundreds.n<5 ORDER BY n`,
-                  maxRows: 500,
+                  sql: `SELECT thousands.n*1000+hundreds.n*100+tens.n*10+ones.n+1 AS n FROM (${digits}) thousands CROSS JOIN (${digits}) hundreds CROSS JOIN (${digits}) tens CROSS JOIN (${digits}) ones ORDER BY n`,
+                  maxRows: 10000,
                 },
               },
               {
@@ -841,27 +841,34 @@ describe("P2 项目数据资源与数据流", () => {
         auditStatus: "approved",
       });
       await owner.workflow.publish({ expectedDefinitionVersion: await workflowRevisionForTest(batchWorkflowId), id: batchWorkflowId });
-      const batch = await completeRun({
+      const batch = await owner.data.run({
         projectId,
         workflowId: batchWorkflowId,
       });
-      expect(batch.status).toBe("success");
-      expect((batch.output.terminals[0] as any).rows).toEqual([
-        { rows: 450, total: 123975 },
-      ]);
+      process.env.DATAFLOW_WORKER_FAULT_POINT = "after_file_checkpoint";
+      try {
+        await expect(runDataflowJobOnce(batch.runId)).rejects.toThrow("after_file_checkpoint");
+      } finally {
+        delete process.env.DATAFLOW_WORKER_FAULT_POINT;
+      }
+      await pool.execute("UPDATE dataflow_run_job SET leaseExpiresAt=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE runId=? AND status='leased'", [batch.runId]);
+      await expect(runDataflowJobOnce(batch.runId)).resolves.toBe(true);
       const batchDetail = await owner.data.runDetail({
         projectId,
         runId: batch.runId,
       });
+      expect(batchDetail.status).toBe("success");
+      expect((batchDetail.output.terminals[0] as any).rows).toEqual([{ rows: 450, total: 4398975 }]);
+      expect(batchDetail.nodeRuns.find(node => node.nodeId === "sql")?.attempt).toBe(1);
       expect(
         Object.fromEntries(
           batchDetail.nodeRuns.map(node => [node.nodeId, node.rowCount])
         )
       ).toMatchObject({
-        sql: 500,
-        derive: 500,
-        sort: 500,
-        project: 500,
+        sql: 10000,
+        derive: 10000,
+        sort: 10000,
+        project: 10000,
         map: 450,
         transform: 450,
         aggregate: 1,
@@ -873,15 +880,21 @@ describe("P2 项目数据资源与数据流", () => {
       const sqlArtifact = batchLineage.artifacts.find(
         artifact => artifact.nodeId === "sql"
       )!;
-      expect(sqlArtifact.rowCount).toBe(500);
+      expect(sqlArtifact.rowCount).toBe(10000);
+      expect(sqlArtifact.format).toBe("ndjson");
+      const page = { projectId, runId: batch.runId, artifactId: String(sqlArtifact.id), offset: 9998, limit: 10 };
+      expect(await owner.data.artifactRows(page)).toEqual({ total: 10000, rows: [{ n: 9999 }, { n: 10000 }] });
+      await expect(owner.data.artifactRows({ ...page, projectId: foreignProjectId })).rejects.toThrow();
+      const [[stored]] = await pool.query<mysql.RowDataPacket[]>("SELECT dataJson FROM dataflow_dataset_artifact WHERE id=?", [sqlArtifact.id]);
+      expect(stored.dataJson).toBeNull();
       expect(sqlArtifact.sample).toHaveLength(20);
       const mappedArtifact = batchLineage.artifacts.find(
         artifact => artifact.nodeId === "transform"
       )!;
       expect(mappedArtifact.sample[0]).toEqual({
-        renamed: 500,
-        label: "序号 500",
-        metadata: { original: 500, fixed: true },
+        renamed: 10000,
+        label: "序号 10000",
+        metadata: { original: 10000, fixed: true },
       });
       const failedWorkflowId = (
         await owner.project.createWorkflow({

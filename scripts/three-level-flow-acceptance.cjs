@@ -9,7 +9,7 @@ const sj = require("superjson");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 // Explicit finite expansion for three organization levels; this is not a general XML importer.
 // Input documents and generated evidence stay local; only the generic runner is versioned.
 const base = acceptanceTarget(process.env) + "/";
@@ -482,7 +482,7 @@ async function browserComplete(
   await page.getByLabel("用户名", { exact: true }).fill(actor.login.username);
   await page.getByLabel("密码", { exact: true }).fill(actor.login.password);
   await page.getByRole("button", { name: "登录流程引擎", exact: true }).click();
-  await page.locator('input[type="password"]').waitFor({ state: "hidden" });
+  await page.locator("[data-workspace-header]").waitFor();
   await page.goto(base + "#/runs/workbench");
   await page
     .locator("[data-workbench-view-navigation]")

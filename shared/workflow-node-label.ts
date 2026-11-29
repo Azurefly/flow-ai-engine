@@ -20,7 +20,7 @@ const labels: Record<FlowNodeType, string> = {
   source: "资源",
   table: "中间表",
   filter: "筛选",
-  map: "字段映射",
+  map: "保留字段",
   project: "投影",
   derive: "派生",
   join: "关联",

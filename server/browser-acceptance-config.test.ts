@@ -4,6 +4,7 @@ import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import target from "../scripts/acceptance-target.cjs";
+import { browserFixtureProcess } from "../scripts/browser-fixture-process.cjs";
 
 const origin = "http://127.0.0.1:18000";
 const configured = {
@@ -12,6 +13,18 @@ const configured = {
   FLOW_BOOTSTRAP_ADMIN_USERNAME: "synthetic",
   FLOW_BOOTSTRAP_ADMIN_PASSWORD: "synthetic-only",
 };
+
+it("本机浏览器夹具与专用容器标签、服务、发布地址和端口同时匹配", () => {
+  const env = { ...configured, FLOW_ACCEPTANCE_LOCAL_CONTAINER: "flow-test-app" };
+  const labels = { "org.flow-ai-engine.acceptance": "true", "com.docker.compose.service": "app" };
+  const metadata = (value: object, ip = "127.0.0.1", port = "18000") => (_: string, format: string) =>
+    JSON.stringify(format.includes("Labels") ? value : { "3000/tcp": [{ HostIp: ip, HostPort: port }] });
+  expect(typeof browserFixtureProcess(env, metadata(labels))).toBe("function");
+  expect(() => browserFixtureProcess(env, metadata({}))).toThrow("confirmed origin");
+  expect(() => browserFixtureProcess(env, metadata(labels, "0.0.0.0"))).toThrow("confirmed origin");
+  expect(() => browserFixtureProcess(env, metadata(labels, "127.0.0.1", "18001"))).toThrow("confirmed origin");
+  expect(() => browserFixtureProcess({ ...env, FLOW_ACCEPTANCE_CONFIRM_WRITES: "" }, metadata(labels))).toThrow("exact target origin");
+});
 
 const mysqlTarget = { origin, host: "127.0.0.1", port: 43306, database: "flow_acceptance" };
 const databaseEnv = {
@@ -54,7 +67,7 @@ it.each([
   "run-ui-business-scenarios.js", "test-complex-scenarios.js",
   "test-multi-role-tiers.js", "test-state-flow-permissions.js",
 ])("%s 在缺失参数或目标不匹配时，启动浏览器和网络调用数均为零", file => {
-  const source = readFileSync(path.resolve(import.meta.dirname, "../01-test/014-自动化脚本/e2e", file), "utf8");
+  const source = readFileSync(path.resolve(import.meta.dirname, "../tests/automation/e2e", file), "utf8");
   const firstIo = vi.fn(() => { throw new Error("Unexpected I/O"); });
   for (const [override, expected] of [
     [{ FLOW_ACCEPTANCE_BASE_URL: "" }, /no default target/],

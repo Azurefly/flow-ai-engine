@@ -78,7 +78,7 @@ export function EditorNotice({
   ...props
 }: ComponentProps<"details"> & { label: string; summary: ReactNode }) {
   return (
-    <details {...props} className="editor-notice">
+    <details name="editor-status" {...props} className="editor-notice">
       <summary>
         <span>{label}</span>
         <span title={typeof summary === "string" ? summary : undefined}>

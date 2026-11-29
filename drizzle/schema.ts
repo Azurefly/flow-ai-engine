@@ -1,4 +1,5 @@
 import {
+  bigint,
   boolean,
   datetime,
   foreignKey,
@@ -14,6 +15,22 @@ import {
   varchar,
 } from "drizzle-orm/mysql-core";
 import { sql } from "drizzle-orm";
+
+export const loginFailureWindows = mysqlTable("login_failure_window", {
+  keyHash: varchar("keyHash", { length: 64 }).primaryKey(),
+  failures: int("failures").notNull().default(0),
+  firstFailureAt: bigint("firstFailureAt", { mode: "number" }).notNull(),
+  lockedUntil: bigint("lockedUntil", { mode: "number" }).notNull().default(0),
+  lockLevel: int("lockLevel").notNull().default(0),
+  expiresAt: bigint("expiresAt", { mode: "number" }).notNull(),
+}, table => [index("login_failure_expiry_idx").on(table.expiresAt)]);
+
+export const workerHeartbeats = mysqlTable("worker_heartbeat", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  buildId: varchar("buildId", { length: 128 }).notNull(),
+  statusJson: json("statusJson").notNull(),
+  updatedAt: timestamp("updatedAt", { fsp: 3 }).notNull().defaultNow(),
+}, table => [index("worker_build_time_idx").on(table.buildId, table.updatedAt)]);
 
 /** Internal identities. The physical table is retained from the recovery database. */
 export const users = mysqlTable("users", {
@@ -1496,7 +1513,7 @@ export const dataflowDatasetArtifacts = mysqlTable(
     schemaJson: json("schemaJson").notNull(),
     schemaHash: varchar("schemaHash", { length: 64 }).notNull(),
     storageRef: varchar("storageRef", { length: 512 }).notNull(),
-    format: mysqlEnum("format", ["inline_json", "json", "parquet", "csv"])
+    format: mysqlEnum("format", ["inline_json", "json", "parquet", "csv", "ndjson"])
       .default("inline_json")
       .notNull(),
     dataJson: json("dataJson"),

@@ -9,7 +9,7 @@
 | 文档版本 | V1.0 |
 | 创建日期 | 2026-09-15 |
 | 创建人员 | AiTest 自动化测试团队 |
-| 关联测试分析文档 | 01-test/011-测试分析/AiFlowGraph-测试分析文档.md |
+| 关联测试分析文档 | tests/analysis/AiFlowGraph-测试分析文档.md |
 | 关联源码路径 | flow-ai-engine |
 
 ## 变更记录

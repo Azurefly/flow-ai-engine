@@ -1,16 +1,16 @@
-const { acceptanceTarget, acceptanceSsh } = require("./acceptance-target.cjs");
-const fixtureSsh = acceptanceSsh(process.env);
+const { acceptanceTarget } = require("./acceptance-target.cjs");
+const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
-// All real HTTP and browser traffic is restricted to the designated remote app.
+// All real HTTP and browser traffic is restricted to the designated acceptance app.
 const base = acceptanceTarget(process.env) + "/";
 const tag = "uiconfig_" + randomBytes(6).toString("hex");
 const credentials = suffix => ({
@@ -30,20 +30,7 @@ const report = value => console.log(JSON.stringify(value));
 
 function remote(intent) {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ssh",
-      [
-        "-i",
-        fixtureSsh.key,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        fixtureSsh.target,
-        "sudo -n docker exec -i " + fixtureSsh.app + " node --input-type=module -",
-      ],
-      { windowsHide: true }
-    );
+    const child = startFixture();
     let stdout = "",
       stderr = "";
     child.stdout.on("data", chunk => {
@@ -169,7 +156,7 @@ async function verifyReviews() {
   let browser, page;
   const errors = [],
     posts = [];
-  let loseStateResponse = true,
+  let loseStateResponse = false,
     failReload = false,
     holdDataResponse = false,
     heldSeen,
@@ -218,8 +205,7 @@ async function verifyReviews() {
         );
         if (
           spec.flowType === "state" &&
-          loseStateResponse &&
-          input.expectedDefinitionVersion > 2
+          loseStateResponse
         ) {
           loseStateResponse = false;
           const response = await route.fetch();
@@ -408,12 +394,11 @@ async function verifyReviews() {
               animations: "disabled",
             });
         }
+        loseStateResponse = true;
         await dialog
           .getByRole("button", { name: "确认通过", exact: true })
           .click();
-        await expect(dialog.getByRole("alert")).toContainText(
-          "上次审核结果尚未确认"
-        );
+        await expect(dialog.getByRole("alert")).toContainText("上次审核结果尚未确认");
         assert.equal((await get(spec.id)).auditStatus, "approved");
         await dialog
           .getByRole("button", { name: "核对审核结果", exact: true })

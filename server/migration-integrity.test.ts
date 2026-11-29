@@ -226,8 +226,9 @@ describe("database migration integrity", () => {
       "0050_assistant_history_indexes",
       "0051_assistant_workflow_creation_default",
       "0052_assistant_workspace_default",
+        "0053_runtime_scaling",
     ]);
-    expect(journal.entries.at(-1)?.idx).toBe(52);
+      expect(journal.entries.at(-1)?.idx).toBe(53);
   });
   it("等待分支迁移原子替换唯一约束并保留所有旧记录", () => {
     const migration = readFileSync(

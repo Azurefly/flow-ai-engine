@@ -4,6 +4,7 @@ export type NodeNumberConstraints = {
   min?: number;
   max?: number;
   step?: number | "any";
+  decimalPlaces?: number;
   emptyHint?: string;
 };
 
@@ -25,6 +26,8 @@ export function nodeNumberDraftError(
   if (typeof value !== "number") return `${field.label}须填写有效数值。`;
   if (field.step === 1 && !Number.isInteger(value))
     return `${field.label}须为整数。`;
+  if (field.decimalPlaces !== undefined && Number(value.toFixed(field.decimalPlaces)) !== value)
+    return `${field.label}最多保留 ${field.decimalPlaces} 位小数。`;
   if (
     (field.min !== undefined && value < field.min) ||
     (field.max !== undefined && value > field.max)

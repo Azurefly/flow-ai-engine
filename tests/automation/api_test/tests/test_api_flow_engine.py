@@ -1,6 +1,6 @@
 """AiFlowGraph tRPC 核心接口自动化测试脚本
 
-对应测试用例：01-test/013-测试用例/03-接口测试用例/AiFlowGraph-接口测试用例.md
+对应测试用例：tests/cases/03-接口测试用例/AiFlowGraph-接口测试用例.md
 遵循全局用例映射规则：ATXXX-a -> test_ATXXX_a
 调用 Layer 1 CommonApi 公共方法，禁止裸 assert。
 """

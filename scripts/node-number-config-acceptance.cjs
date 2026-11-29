@@ -1,16 +1,16 @@
-const { acceptanceTarget, acceptanceSsh } = require("./acceptance-target.cjs");
-const fixtureSsh = acceptanceSsh(process.env);
+const { acceptanceTarget } = require("./acceptance-target.cjs");
+const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
-// All real HTTP and browser traffic is restricted to the designated remote app.
+// All real HTTP and browser traffic is restricted to the designated acceptance app.
 const base = acceptanceTarget(process.env) + "/";
 const tag = "uiconfig_" + randomBytes(6).toString("hex");
 const credentials = suffix => ({
@@ -30,20 +30,7 @@ const report = value => console.log(JSON.stringify(value));
 
 function remote(intent) {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ssh",
-      [
-        "-i",
-        fixtureSsh.key,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        fixtureSsh.target,
-        "sudo -n docker exec -i " + fixtureSsh.app + " node --input-type=module -",
-      ],
-      { windowsHide: true }
-    );
+    const child = startFixture();
     let stdout = "",
       stderr = "";
     child.stdout.on("data", chunk => {
@@ -286,7 +273,7 @@ async function poll(description, read, accept, timeout = 20000) {
     await page
       .getByRole("button", { name: "登录流程引擎", exact: true })
       .click();
-    await page.locator('input[type="password"]').waitFor({ state: "hidden" });
+    await page.locator("[data-workspace-header]").waitFor();
     if (verifyStyle) await verifyWorkspaceStyle(page);
     const openNode = async flow => {
       await page.goto(`${base}#/flows/workflow/${flow.id}/editor`);
@@ -343,7 +330,7 @@ async function poll(description, read, accept, timeout = 20000) {
         );
       const saveFocused = async (flow, input, nodeId, key, value) => {
         await expect(
-          page.getByRole("button", { name: /保存画布/ })
+          page.getByRole("button", { name: /^保存草稿$/ })
         ).toBeEnabled();
         await input.focus();
         await page.keyboard.press("Control+s");
@@ -355,7 +342,7 @@ async function poll(description, read, accept, timeout = 20000) {
         await expect(input).toHaveAttribute("aria-invalid", "true");
         await expect(page.locator("[data-workflow-draft-error]")).toBeVisible();
         await expect(
-          page.getByRole("button", { name: /保存画布/ })
+          page.getByRole("button", { name: /^保存草稿$/ })
         ).toBeDisabled();
         await page.keyboard.press("Control+s");
         const after = await owner("workflow.get", { id: flow.id });

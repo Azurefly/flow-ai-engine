@@ -12,6 +12,7 @@ import { handleDataflowScheduleCallback } from "../p2-service";
 import { startWorkflowWorker, stopWorkflowWorker } from "../workflow-worker";
 import { startAssistantWorker, stopAssistantWorker } from "../assistant-job-worker";
 import { registerHealthRoutes } from "../health-routes";
+import { startStandaloneWorker } from "../worker-presence";
 import { registerAssistantJobEvents } from "../assistant-job-events";
 import { validateEnv } from "./env";
 import { closeSharedPool } from "../db";
@@ -81,8 +82,10 @@ async function startServer() {
 
   server.listen({ port, host }, () => {
     console.log(`Server running on http://localhost:${port}/`);
-    startWorkflowWorker();
-    startAssistantWorker();
+    if (process.env.FLOW_PROCESS_ROLE !== "web") {
+      startWorkflowWorker();
+      startAssistantWorker();
+    }
   });
 
   const shutdown = () => {
@@ -100,7 +103,14 @@ async function startServer() {
   process.once("SIGINT", shutdown);
 }
 
-if (process.argv.includes("--assistant-worker")) {
+if (process.argv.includes("--worker")) {
+  validateEnv();
+  startStandaloneWorker().then(stop => {
+    const shutdown = () => { void stop().finally(closeSharedPool); };
+    process.once("SIGTERM", shutdown);
+    process.once("SIGINT", shutdown);
+  }).catch(error => { console.error(error); process.exit(1); });
+} else if (process.argv.includes("--assistant-worker")) {
   validateEnv();
   startAssistantWorker(true);
   const shutdown = () => void stopAssistantWorker().then(closeSharedPool);

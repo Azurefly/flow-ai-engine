@@ -1,4 +1,3 @@
-import { jsxLocPlugin } from "@builder.io/vite-plugin-jsx-loc";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
@@ -8,7 +7,6 @@ import { defineConfig, type Plugin, type ViteDevServer } from "vite";
 import { compactStyleConstants } from "./scripts/build-style-constants";
 import { minify } from "terser";
 import { gzipSync } from "node:zlib";
-import { vitePluginManusRuntime } from "vite-plugin-manus-runtime";
 
 // =============================================================================
 // Manus Debug Collector - Vite Plugin
@@ -123,11 +121,6 @@ function vitePluginManusDebugCollector(): Plugin {
 }
 
 export default defineConfig(({ command }) => {
-  // The Manus editor bridge and JSX source locations are development tooling.
-  // Keep them out of normal production artifacts, but allow an explicit opt-in
-  // for deployments that intentionally embed the app inside the Manus host.
-  const includeManusRuntime =
-    command === "serve" || process.env.MANUS_RUNTIME_IN_PRODUCTION === "true";
   return {
     plugins: [
       {
@@ -154,10 +147,7 @@ export default defineConfig(({ command }) => {
       },
       react(),
       tailwindcss(),
-      ...(includeManusRuntime
-        ? [jsxLocPlugin(), vitePluginManusRuntime()]
-        : []),
-      ...(command === "serve" ? [vitePluginManusDebugCollector()] : []),
+      ...(command === "serve" && process.env.FLOW_DEBUG_COLLECTOR === "true" ? [vitePluginManusDebugCollector()] : []),
     ],
     resolve: {
       alias: {
@@ -218,15 +208,7 @@ export default defineConfig(({ command }) => {
     },
     server: {
       host: true,
-      allowedHosts: [
-        ".manuspre.computer",
-        ".manus.computer",
-        ".manus-asia.computer",
-        ".manuscomputer.ai",
-        ".manusvm.computer",
-        "localhost",
-        "127.0.0.1",
-      ],
+      allowedHosts: ["localhost", "127.0.0.1"],
       fs: {
         strict: true,
         deny: ["**/.*"],

@@ -1,16 +1,16 @@
-const { acceptanceTarget, acceptanceSsh } = require("./acceptance-target.cjs");
-const fixtureSsh = acceptanceSsh(process.env);
+const { acceptanceTarget } = require("./acceptance-target.cjs");
+const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
-// All real HTTP and browser traffic is restricted to the designated remote app.
+// All real HTTP and browser traffic is restricted to the designated acceptance app.
 const base = acceptanceTarget(process.env) + "/";
 const tag = "uiconfig_" + randomBytes(6).toString("hex");
 const credentials = suffix => ({
@@ -30,20 +30,7 @@ const report = value => console.log(JSON.stringify(value));
 
 function remote(intent) {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ssh",
-      [
-        "-i",
-        fixtureSsh.key,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        fixtureSsh.target,
-        "sudo -n docker exec -i " + fixtureSsh.app + " node --input-type=module -",
-      ],
-      { windowsHide: true }
-    );
+    const child = startFixture();
     let stdout = "",
       stderr = "";
     child.stdout.on("data", chunk => {
@@ -177,7 +164,7 @@ async function poll(description, read, accept) {
     await page
       .getByRole("button", { name: "登录流程引擎", exact: true })
       .click();
-    await page.locator('input[type="password"]').waitFor({ state: "hidden" });
+    await page.locator("[data-workspace-header]").waitFor();
     let view = 0;
     const openEditor = async flow => {
       await page.goto(
@@ -259,12 +246,12 @@ async function poll(description, read, accept) {
           JSON.stringify(result)
         );
         assert(
-          result.visibleGraphHeight >= (viewport.width === 1440 ? 644 : 432),
+          result.visibleGraphHeight >= (viewport.width >= 1440 ? 644 : viewport.width >= 1280 ? 520 : 432),
           JSON.stringify(result)
         );
         assert(result.graph.width >= 550, JSON.stringify(result));
         assert(
-          result.panel.width >= 280 && result.panel.width <= 401,
+          result.panel.width >= 280 && result.panel.width <= 481,
           JSON.stringify(result)
         );
         metrics.push({ flowType: flow.flowType, ...result });

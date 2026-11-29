@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 226,
+  "count": 227,
   "namespaces": {
     "assistant": {
       "source": "server/assistant-router.ts",
@@ -220,6 +220,10 @@
         {
           "name": "data.activateSchedule",
           "method": "mutation"
+        },
+        {
+          "name": "data.artifactRows",
+          "method": "query"
         },
         {
           "name": "data.cancelRun",

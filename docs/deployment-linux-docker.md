@@ -33,9 +33,9 @@ sudo env FLOW_COMPOSE_ENV_FILE=/opt/flow-ai-engine/source/.env \
 
 - Compose 将应用 HTTP 端口绑定到宿主回环地址。公网登录由 Nginx 终止 TLS。
 - MySQL 只连接独立内部 Docker 网络，不向宿主机暴露 3306。
-- 数据保存在 Compose 命名卷 `flow-ai-engine_flow_ai_mysql_data`。
-- 应用启动前运行版本化 Drizzle 迁移。
-- 应用以非 root、只读根文件系统运行，仅 `/tmp` 可写。
+- MySQL 命名卷保存流程定义、运行记录、行数和产物索引。共享文件卷 `flow_ai_artifacts` 保存较大的数据集。
+- `migrate` 容器获取当前数据库的命名锁，执行 Drizzle 迁移后退出。同一数据库同时启动多个迁移作业时会排队。
+- `app` 接收 HTTP 请求，`worker` 处理后台任务。Web 就绪检查会读取同一构建的 Worker 在最近 30 秒内发布的心跳。两个服务均以非 root 身份和只读根文件系统运行。
 
 ## 首次部署
 
@@ -45,6 +45,7 @@ sudo env FLOW_COMPOSE_ENV_FILE=/opt/flow-ai-engine/source/.env \
 - `MYSQL_ROOT_PASSWORD`
 - `FLOW_BOOTSTRAP_ADMIN_USERNAME`
 - `FLOW_BOOTSTRAP_ADMIN_PASSWORD`（至少 12 个字符）
+- `JWT_SECRET`（独立生成的会话签名密钥）
 
 然后执行：
 
@@ -65,7 +66,11 @@ docker compose ps
 FLOW_COMPOSE_ENV_FILE=/opt/flow-ai-engine/source/.env bash scripts/deploy-app.sh
 ```
 
-脚本先创建私有数据库备份并校验 gzip 完整性，再更新应用；MySQL 容器和数据卷保持不变。应用健康或镜像身份校验失败时会恢复旧镜像。
+脚本先创建并校验数据库备份。有文件产物的版本会把同一卷归档为同目录的 `artifacts.tar.gz`。迁移成功后才切换 Web 和 Worker，并核对镜像及 MySQL 实例身份。首次升级到独立 Worker 时，可回退到原有的合并进程镜像。
+
+恢复备份时，将同一备份目录的 SQL 和产物归档恢复到成对的独立 MySQL 卷和产物卷，再启动迁移与服务。产物卷挂载点为 `/var/lib/flow-ai/artifacts`，文件归属运行用户 `1000:1000`。使用多个主机时，Web 和 Worker 需挂载同一持久文件系统。
+
+外部数据源单节点最多读取 10,000 行。超过 1,000 行或 512 KiB 的数据集使用 NDJSON 文件，按 256 行建索引并校验 SHA-256。数据库保留摘要，授权用户可在运行详情逐页查看，历史内联结果仍可读取。Worker 每天检查生成超过一天且已无数据库引用的文件。
 
 部署脚本生成的数据库备份只保留最新一份。新备份校验成功后清理旧的脚本备份；不自动删除无法确认归属的历史目录。应用更新成功后，清理未被任何容器引用的 `flow-ai-engine` 旧镜像，保留当前运行镜像。清理不会使用强制镜像删除或删除数据卷。
 

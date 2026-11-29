@@ -4,7 +4,7 @@
 
 ## F01 · 清除历史测试的凭据回退与默认目标
 
-**基线与定位**　P0，测试维护者及身份负责人。E17。4 个字面量回退位于 `01-test/014-自动化脚本/e2e/run-ui-business-scenarios.js:18`、`01-test/014-自动化脚本/e2e/test-complex-scenarios.js:16`、`01-test/014-自动化脚本/e2e/test-multi-role-tiers.js:17`、`01-test/014-自动化脚本/e2e/test-state-flow-permissions.js:18`。`scripts/router-acceptance-safety.mjs` 已有显式目标和确认写入来源的实现。
+**基线与定位**　P0，测试维护者及身份负责人。E17。4 个字面量回退位于 `tests/automation/e2e/run-ui-business-scenarios.js:18`、`tests/automation/e2e/test-complex-scenarios.js:16`、`tests/automation/e2e/test-multi-role-tiers.js:17`、`tests/automation/e2e/test-state-flow-permissions.js:18`。`scripts/router-acceptance-safety.mjs` 已有显式目标和确认写入来源的实现。
 
 **实施**　删除缺省身份值，统一从环境传入专用账号。按是否写入和是否执行网络访问清点历史脚本，优先迁移可写入口。缺身份、缺目标、目标与声明不一致时在第一次 I/O 前退出。CI 可用拦截请求的无网夹具验这一行为。交由负责人员核对分发物、凭据使用范围、需要轮换的身份和会话。
 

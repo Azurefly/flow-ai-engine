@@ -3,7 +3,7 @@ const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 const { base, username, password } =
   require("./acceptance-target.cjs").acceptanceLogin(process.env);
 

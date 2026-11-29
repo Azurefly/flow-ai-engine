@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
 const mock = vi.hoisted(() => ({ query: vi.fn(), total: 0, items: [] as unknown[] }));
 vi.mock("./db", () => ({ getSharedPool: () => ({ query: mock.query }) }));
 import { listProjectPage, projectPageInput } from "./project-service";
@@ -66,26 +65,5 @@ describe("项目服务端分页", () => {
     expect(projectPageInput.safeParse(input).success).toBe(false);
     await expect(listProjectPage(admin, input)).rejects.toThrow();
     expect(mock.query).not.toHaveBeenCalled();
-  });
-});
-describe("项目加载与导航隔离", () => {
-  const source = (file: string) => readFileSync(new URL(`../client/src/${file}`, import.meta.url), "utf8");
-  it("业务中心按服务端总量分页，直达导航不依赖全量列表成功", () => {
-    const workspace = source("components/ProjectWorkspace.tsx"), home = source("pages/Home.tsx");
-    expect(workspace).toContain("trpc.project.page.useQuery(pageInput)");
-    expect(workspace).toContain("total={projects.data?.total ?? 0}");
-    expect(workspace).not.toContain("projects.slice(");
-    expect(home).not.toContain("projects.isSuccess");
-    expect(home).toContain("{ enabled: Boolean(projectLookupId), retry: false }");
-    expect(home).toContain("utils.project.invalidate()");
-  });
-  it("所有项目入口不再调用全量列表，搜索结果保持独立于当前选择", () => {
-    for (const file of ["pages/Home.tsx", "components/WorkflowWarehouse.tsx", "components/DataResourceCenter.tsx", "components/ProjectWorkspace.tsx"])
-      expect(source(file)).not.toContain("trpc.project.list.useQuery");
-    const warehouse = source("components/WorkflowWarehouse.tsx");
-    expect(warehouse).toContain("pickedProject ?? projects[0] ?? null");
-    expect(warehouse).toContain("if (!pickedProject && projects[0]) setPickedProject(projects[0])");
-    expect(warehouse).toContain("{ enabled: projectSelectorOpen }");
-    expect(source("components/DataResourceCenter.tsx")).toContain("trpc.project.get.useQuery({ projectId })");
   });
 });

@@ -5,7 +5,7 @@ const { acceptanceTarget } = require("./acceptance-target.cjs");
  */
 const {
   chromium,
-} = require("D:/潘素金/Coding/AiFlowGraph/flow-ai-engine/01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -17,7 +17,7 @@ if (!USERNAME || !PASSWORD)
 
 const screenshotDir = path.resolve(
   __dirname,
-  "../01-test/remote-verify-screenshots"
+  "../tests/remote-verify-screenshots"
 );
 if (!fs.existsSync(screenshotDir)) {
   fs.mkdirSync(screenshotDir, { recursive: true });

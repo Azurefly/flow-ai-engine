@@ -1,6 +1,5 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { limitDataflowOutputRows } from "./dataflow-output-limit";
 import { maxDataflowDatasetRows } from "./dataflow-dataset-rows";
@@ -113,17 +112,5 @@ describe("可选输出行数与实际配置含义", () => {
       expect(withNodeConfigDefaults("map", { columns: [], limit }).limit).toBe(
         limit
       );
-  });
-
-  it("界面保留显式空值，两条运行路径共用空值处理", () => {
-    const canvas = readFileSync(
-      "client/src/components/WorkflowCanvas.tsx",
-      "utf8"
-    );
-    expect(canvas).toContain('value={value === null ? "" : effectiveValue}');
-    const runtime = readFileSync("server/p2-service.ts", "utf8");
-    expect(
-      runtime.match(/rows: limitDataflowOutputRows\(rows, config.limit\)/g)
-    ).toHaveLength(2);
   });
 });

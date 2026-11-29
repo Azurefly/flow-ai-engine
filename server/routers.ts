@@ -1,4 +1,5 @@
 import { readDurableRunLinks, redactHiddenChildReferences } from "./durable-subflow-runtime";
+import { effectiveWorkerStatus } from "./worker-presence";
 import { getLlmServiceStatus } from "./llm-configuration";
 import { commitProjectImport, previewProjectImport, projectImportStatus, projectImportHistory } from "./project-import";
 import { projectCorrectionByteLimit } from "../shared/project-import";
@@ -208,6 +209,7 @@ import {
   deleteDataflowSchedule,
   deleteProjectPlugin,
   getDataflowRun,
+  getDataflowArtifactRows,
   getDataflowRunLineage,
   listDataSourceTests,
   listDataflowRuns,
@@ -297,7 +299,7 @@ export const appRouter = router({
           input.username,
           ctx.req.ip ?? "unknown"
         );
-        const rateLimit = checkLoginRateLimit(loginKey);
+        const rateLimit = await checkLoginRateLimit(loginKey);
         if (!rateLimit.allowed) {
           ctx.res.setHeader("retry-after", String(rateLimit.retryAfterSeconds));
           throw new TRPCError({
@@ -311,7 +313,7 @@ export const appRouter = router({
           ctx.req.headers["user-agent"]
         );
         if (!result) {
-          const failure = recordLoginFailure(loginKey);
+          const failure = await recordLoginFailure(loginKey);
           if (!failure.allowed)
             ctx.res.setHeader("retry-after", String(failure.retryAfterSeconds));
           throw new TRPCError({
@@ -321,7 +323,7 @@ export const appRouter = router({
               : `登录失败次数过多，请 ${failure.retryAfterSeconds} 秒后重试。`,
           });
         }
-        clearLoginFailures(loginKey);
+        await clearLoginFailures(loginKey);
         ctx.res.cookie(FLOW_SESSION_COOKIE, result.token, {
           ...getSessionCookieOptions(ctx.req),
           httpOnly: true,
@@ -1171,6 +1173,10 @@ export const appRouter = router({
         })
       )
       .query(({ ctx, input }) => getDataflowRun(ctx.user, input)),
+    artifactRows: protectedProcedure.input(z.object({
+      projectId: z.string().min(8).max(64), runId: z.string().min(8).max(64), artifactId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+      offset: z.number().int().min(0).max(100000), limit: z.number().int().min(1).max(200),
+    })).query(({ ctx, input }) => getDataflowArtifactRows(ctx.user, input)),
     cancelRun: protectedProcedure
       .input(z.object({ projectId: z.string().min(8).max(64), runId: z.string().min(8).max(64), reason: z.string().trim().min(1).max(500) }))
       .mutation(({ ctx, input }) => cancelDataflowRun(ctx.user, input, parse(ctx.req.headers.cookie ?? "")[FLOW_SESSION_COOKIE])),
@@ -1450,7 +1456,7 @@ export const appRouter = router({
   }),
   config: router({
     publicGeneral: publicProcedure.query(() => getPublicGeneralSettings()),
-    runtimeInfo: adminProcedure.query(async () => getRuntimeInfo(await getLlmServiceStatus())),
+    runtimeInfo: adminProcedure.query(async () => getRuntimeInfo(await getLlmServiceStatus(), await effectiveWorkerStatus())),
     modelService: adminProcedure.query(() => getLlmServiceStatus()),
     checkModelService: adminProcedure.input(z.object({ mode: z.enum(["models", "chat"]), expectedConfigToken: z.string().regex(/^[a-f0-9]{64}$/) })).mutation(({ input }) => checkLlmService(input.mode, input.expectedConfigToken)),
     readiness: adminProcedure.query(() => checkReadiness()),

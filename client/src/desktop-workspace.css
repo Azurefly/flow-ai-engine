@@ -1,7 +1,5 @@
 /* Opaque reading surfaces and a single translucent layer for navigation and tools. */
 :root {
-  --aiflow-page-gutter: clamp(16px, 2.5vw, 40px);
-  --aiflow-content-max: 1600px;
   --aiflow-surface-radius: 18px;
   --aiflow-surface-shadow: 0 2px 6px rgb(30 35 52 / 3%), 0 10px 30px -18px rgb(30 35 52 / 18%);
   --aiflow-surface-shadow-raised: 0 20px 60px -16px rgb(24 31 52 / 22%);
@@ -91,8 +89,7 @@
   [data-aiflow-project-workspace] > aside nav { display: flex; flex: 1; flex-wrap: wrap; gap: 4px; padding: 0; border: 0; }
   [data-aiflow-project-workspace] > aside nav button { min-height: 40px; padding: 10px 16px; border-radius: 999px; gap: 8px; }
   [data-aiflow-project-workspace][data-navigation-collapsed="true"] > aside > div:first-child { flex: 0 0 auto; }
-  [data-aiflow-project-workspace] > section { width: 100%; max-width: 1600px; margin-inline: auto; padding: 20px 28px 32px; }
-  [data-aiflow-project-workspace] > section > div { max-width: none; }
+  [data-aiflow-project-workspace] > section { width: 100%; padding: 20px var(--aiflow-page-gutter) 32px; }
 
   /* 运行页沿用顶部导航，详情打开时保持原有导航隐藏条件。 */
   [data-workbench-layout], [data-workbench-layout][data-navigation-collapsed="true"] { grid-template-columns: minmax(0,1fr); gap: 20px; }
@@ -293,7 +290,7 @@
   [data-config-navigation-collapsed="true"] [data-system-config-tabs] button { justify-content: center; }
   [data-config-navigation-collapsed="true"] [data-system-config-nav-header] button { margin: auto; }
 }
-[data-system-settings-editor] > header, [data-system-settings-editor] > form { max-width: 58rem; }
+[data-system-settings-editor] > form { width: 100%; min-width: 0; }
 [data-system-settings-editor] > form > fieldset:has(.preference-rows) { padding: 8px clamp(14px, 2vw, 26px); }
 [data-system-settings-editor] > form > fieldset:has(.preference-rows) > .grid { padding-block: 12px; }
 [data-system-config-content] { box-shadow: none; }

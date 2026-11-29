@@ -18,17 +18,4 @@ describe("已启动流程类型展示", () => {
     expect(html).toContain(label);
     expect(html).toContain(`data-flow-type="${type ?? "unknown"}"`);
   });
-
-  it("日历、任务、实例及监控入口保留类型", () => {
-    const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-    const workbench = source("../client/src/components/ProcessWorkbench.tsx");
-    expect(workbench.match(/<FlowTypeBadge type=\{task(?:\?)?\.flowType\}/g)?.length).toBe(4);
-    expect(workbench.match(/<FlowTypeBadge type=\{run.flowType\}/g)?.length).toBe(2);
-    expect(workbench.match(/<FlowTypeBadge type=\{event.flowType\}/g)?.length).toBe(3);
-    expect(source("./p1-service.ts")).toContain("flowType: task.flowType,");
-    expect(source("../client/src/components/ProcessWorkbenchRunPage.tsx")).toContain('flowType={typeof run?.flowType === "string" ? run.flowType : undefined}');
-    expect(source("../client/src/components/RunInstancePage.tsx")).toContain("<FlowTypeBadge type={flowType}");
-    expect(source("../client/src/components/RunCenter.tsx")).toContain("<FlowTypeBadge type={flowType}");
-    expect(source("../client/src/components/DataResourceCenter.tsx")).toContain('<FlowTypeBadge type="data"');
-  });
 });

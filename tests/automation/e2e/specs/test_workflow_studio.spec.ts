@@ -3,7 +3,7 @@ import { WorkflowStudioPage } from '../pages/WorkflowStudioPage';
 
 /**
  * AiFlowGraph 流程工作台 UI 自动化测试用例集
- * 对应手工功能测试用例：01-test/013-测试用例/02-模块功能用例/AiFlowGraph-模块功能用例.md
+ * 对应手工功能测试用例：tests/cases/02-模块功能用例/AiFlowGraph-模块功能用例.md
  * 遵循命名映射规则：FTXXX-a -> test_FTXXX_a
  */
 test.describe('AiFlowGraph 流程与任务工作台端到端自动化测试', () => {

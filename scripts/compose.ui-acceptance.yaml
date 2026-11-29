@@ -32,16 +32,29 @@ services:
       retries: 30
       start_period: 30s
 
+  migrate:
+    image: ${UI_ACCEPTANCE_IMAGE:?Verified candidate image required}
+    command: ["node", "scripts/migrate-db.mjs"]
+    environment:
+      DATABASE_URL: mysql://ui_acceptance:${UI_ACCEPTANCE_DB_PASSWORD:?Dedicated database password required}@mysql:3306/flow_ui_acceptance
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [backend]
+
   app:
     image: ${UI_ACCEPTANCE_IMAGE:?Verified candidate image required}
+    labels:
+      org.flow-ai-engine.acceptance: "true"
     user: "1000:1000"
     mem_limit: 384m
     memswap_limit: 640m
     cpus: 0.5
     pids_limit: 128
-    environment:
+    environment: &acceptance-environment
       NODE_ENV: production
       PORT: 3000
+      FLOW_PROCESS_ROLE: web
       DATABASE_URL: mysql://ui_acceptance:${UI_ACCEPTANCE_DB_PASSWORD:?Dedicated database password required}@mysql:3306/flow_ui_acceptance
       FLOW_BOOTSTRAP_ADMIN_USERNAME: ui_review_admin
       FLOW_BOOTSTRAP_ADMIN_PASSWORD: ${UI_ACCEPTANCE_ADMIN_PASSWORD:?Dedicated administrator password required}
@@ -49,6 +62,9 @@ services:
       WORKFLOW_WORKER_ENABLED: "true"
       DATA_CONNECTOR_ALLOWED_HOSTS: mysql
       IMAGE_ID: ${UI_ACCEPTANCE_IMAGE_ID:?Verified image ID required}
+      FLOW_ARTIFACT_DIR: /var/lib/flow-ai/artifacts
+    volumes:
+      - acceptance_artifacts:/var/lib/flow-ai/artifacts
     ports:
       - "127.0.0.1:${UI_ACCEPTANCE_PORT:-1181}:3000"
     read_only: true
@@ -59,7 +75,9 @@ services:
     cap_drop:
       - ALL
     depends_on:
-      mysql:
+      migrate:
+        condition: service_completed_successfully
+      worker:
         condition: service_healthy
     networks:
       - backend
@@ -75,8 +93,36 @@ services:
       retries: 12
       start_period: 30s
 
+  worker:
+    image: ${UI_ACCEPTANCE_IMAGE:?Verified candidate image required}
+    command: ["node", "dist/index.js", "--worker"]
+    user: "1000:1000"
+    environment:
+      <<: *acceptance-environment
+      FLOW_PROCESS_ROLE: worker
+    read_only: true
+    volumes:
+      - acceptance_artifacts:/var/lib/flow-ai/artifacts
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    mem_limit: 416m
+    memswap_limit: 416m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [backend, frontend]
+
 volumes:
   acceptance_mysql_data:
+  acceptance_artifacts:
 
 networks:
   backend:

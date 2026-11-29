@@ -39,16 +39,22 @@ describe("生产 Compose 内存限制", () => {
     expect(deployScript).toContain('FLOW_PREBUILT_IMAGE_SHA256');
     expect(deployScript).toContain('Prebuilt image archive SHA256 mismatch');
     expect(deployScript).toContain('"$IMAGE_BUILD_ID" == "$BUILD_ID"');
-    expect(deployScript.indexOf('Prebuilt image source fingerprint mismatch')).toBeLessThan(deployScript.indexOf('compose up -d --no-deps --force-recreate'));
+    const cutover = deployScript.indexOf('compose up -d --no-deps --force-recreate worker "$APP_SERVICE"');
+    expect(cutover).toBeGreaterThan(deployScript.indexOf('Prebuilt image source fingerprint mismatch'));
+    expect(cutover).toBeGreaterThan(deployScript.indexOf('compose run --rm --no-deps migrate'));
     expect(dockerfile).toContain('ARG BUILD_NODE_OPTIONS=--max-old-space-size=768');
     expect(dockerfile).toContain('NODE_OPTIONS="$BUILD_NODE_OPTIONS" pnpm build');
   });
   it("应用与 MySQL 的硬限制合计不超过 8 GiB，并禁用额外 Swap", () => {
-    expect(compose).toMatch(/mysql:[\s\S]*?mem_limit:\s*1536m/);
-    expect(compose).toMatch(/mysql:[\s\S]*?memswap_limit:\s*1536m/);
-    expect(compose).toMatch(/app:[\s\S]*?mem_limit:\s*768m/);
-    expect(compose).toMatch(/app:[\s\S]*?memswap_limit:\s*768m/);
-    expect(1536 + 768).toBeLessThanOrEqual(8 * 1024);
+    const services = compose.split(/^  (\w+):\s*$/m);
+    let peak = 0;
+    for (const [name, memory] of Object.entries({ mysql: 1536, app: 352, worker: 416, migrate: 192 })) {
+      const block = services[services.indexOf(name) + 1];
+      expect(block).toMatch(new RegExp("mem_limit:\\s*" + memory + "m"));
+      expect(block).toMatch(new RegExp("memswap_limit:\\s*" + memory + "m"));
+      peak += memory;
+    }
+    expect(peak).toBeLessThanOrEqual(8 * 1024);
   });
 
   it("使用数据库、迁移和 Worker 就绪探针而非仅检查进程存活", () => {

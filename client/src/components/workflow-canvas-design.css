@@ -162,3 +162,33 @@
   [data-canvas-redesign] [data-workflow-neighborhood] { bottom:64px; left:16px; max-width:calc(100% - 240px); }
   [data-canvas-redesign] [data-canvas-layout-warning] { bottom:104px; left:16px; max-width:calc(100% - 240px); }
 }
+
+.editor-preflight { color: var(--aiflow-info); }
+.editor-preflight[data-result="passed"] { color: var(--aiflow-success); }
+.editor-preflight[data-result="failed"], .editor-preflight[data-result="failed"] summary > span:first-child { color: var(--destructive); }
+.editor-preflight-label { display: inline-flex; align-items: center; min-height: 32px; padding-inline: 10px; font-weight: 600; }
+.editor-preflight .editor-notice > div { display: grid; }
+
+@media (min-width: 1024px) {
+  [data-aiflow-designer]:has([data-canvas-redesign]) .editor-command-bar { padding-block: 4px; margin-bottom: 4px; }
+  [data-editor-status-strip] { position: relative; z-index: 12; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: start; }
+  [data-editor-status-strip]:not(:empty) { margin-bottom: 4px; }
+  [data-editor-status-strip] > * { min-width: 0; max-width: 100%; }
+  [data-aiflow-designer]:has([data-canvas-redesign]) [data-editor-status-strip] .editor-notice { margin: 0; }
+  [data-editor-status-strip] .editor-notice > summary { min-height: 32px; padding-block: 4px; }
+  [data-editor-status-strip] .editor-notice > summary > span:nth-child(2) { max-width: 32ch; }
+  [data-editor-status-strip] .editor-notice[open] > div {
+    position: absolute; inset: 100% auto auto 0; z-index: 1; max-height: 35dvh; overflow: auto;
+    width: min(46rem, 100%); border: 1px solid var(--border); border-radius: 8px;
+    background: var(--card); color: var(--foreground); box-shadow: var(--aiflow-surface-shadow);
+  }
+  [data-aiflow-process-detail-page] { padding-block: 8px; }
+  [data-aiflow-process-detail-page] > header:has(.flow-detail-heading) { padding: 4px 12px; }
+  .flow-detail-heading { padding: 0; }
+  .flow-detail-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+  .flow-detail-identity > button, .flow-detail-identity [aria-label="流程状态摘要"] { margin: 0; }
+  [data-aiflow-process-detail-page] > [data-slot="tabs"], [data-aiflow-process-detail-page] [role="tabpanel"] { margin-top: 4px; }
+  [data-aiflow-process-detail-page] [data-aiflow-process-detail] > div:first-child { padding: 0; }
+  .flow-detail-preview-heading { padding-block: 4px; }
+  .flow-detail-preview-heading > div:first-child { display: flex; align-items: baseline; gap: 8px; }
+}

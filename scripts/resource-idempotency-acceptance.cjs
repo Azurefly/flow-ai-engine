@@ -1,16 +1,16 @@
-const { acceptanceTarget, acceptanceSsh } = require("./acceptance-target.cjs");
-const fixtureSsh = acceptanceSsh(process.env);
+const { acceptanceTarget } = require("./acceptance-target.cjs");
+const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
-// All real HTTP and browser traffic is restricted to the designated remote app.
+// All real HTTP and browser traffic is restricted to the designated acceptance app.
 const base = acceptanceTarget(process.env) + "/";
 const tag = "uiconfig_" + randomBytes(6).toString("hex");
 const credentials = suffix => ({
@@ -52,20 +52,7 @@ try {
 
 function remote(intent) {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ssh",
-      [
-        "-i",
-        fixtureSsh.key,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        fixtureSsh.target,
-        "sudo -n docker exec -i " + fixtureSsh.app + " node --input-type=module -",
-      ],
-      { windowsHide: true }
-    );
+    const child = startFixture();
     let stdout = "",
       stderr = "";
     child.stdout.on("data", chunk => {

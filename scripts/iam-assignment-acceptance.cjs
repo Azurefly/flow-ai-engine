@@ -8,7 +8,7 @@ const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
 // All real HTTP and browser traffic is restricted to the designated remote app.
 const base = acceptanceTarget(process.env) + "/";
@@ -811,7 +811,7 @@ async function ui() {
     viewer("workflow.create", { name: "不应创建_" + tag }, true),
     error => error.message.includes("没有创建流程的权限")
   );
-  await page.getByRole("tab", { name: "角色与权限", exact: true }).click();
+  await page.getByRole("link", { name: "角色与权限", exact: true }).click();
   await page
     .getByRole("textbox", { name: "搜索角色", exact: true })
     .fill(fixture.assignmentRoleCode);

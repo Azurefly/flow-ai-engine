@@ -33,7 +33,7 @@ services:
       - backend
 
   app:
-    build:
+    build: &flow-build
       context: .
       dockerfile: Dockerfile
       args:
@@ -42,12 +42,14 @@ services:
     image: flow-ai-engine:local
     restart: unless-stopped
     user: "1000:1000"
-    mem_limit: 768m
-    mem_reservation: 256m
-    memswap_limit: 768m
-    environment:
+    mem_limit: 352m
+    mem_reservation: 128m
+    memswap_limit: 352m
+    environment: &flow-environment
       NODE_ENV: production
       PORT: 3000
+      FLOW_PROCESS_ROLE: web
+      FLOW_ARTIFACT_DIR: /var/lib/flow-ai/artifacts
       DATABASE_URL: mysql://flow_ai:${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}@mysql:3306/flow_ai_engine
       FLOW_BOOTSTRAP_ADMIN_USERNAME: ${FLOW_BOOTSTRAP_ADMIN_USERNAME:?FLOW_BOOTSTRAP_ADMIN_USERNAME is required}
       FLOW_BOOTSTRAP_ADMIN_PASSWORD: ${FLOW_BOOTSTRAP_ADMIN_PASSWORD:?FLOW_BOOTSTRAP_ADMIN_PASSWORD is required}
@@ -71,17 +73,22 @@ services:
       FLOW_SECRET_FILE_DIR: /run/flow-secrets
       FLOW_RETAINED_ASSETS_DIR: /run/flow-assets
     depends_on:
-      mysql:
+      migrate:
+        condition: service_completed_successfully
+      worker:
         condition: service_healthy
     ports:
       - "${FLOW_HTTP_BIND_ADDRESS:-127.0.0.1}:${FLOW_HTTP_PORT:-1180}:3000"
     read_only: true
     volumes:
-      - type: bind
+      - flow_ai_artifacts:/var/lib/flow-ai/artifacts:ro
+      - &asset-cache
+        type: bind
         source: ${FLOW_ASSET_CACHE_DIR:-/opt/flow-ai-engine/runtime-assets}
         target: /run/flow-assets
         read_only: true
-      - type: bind
+      - &runtime-secrets
+        type: bind
         source: ${FLOW_SECRET_DIR:-/opt/flow-ai-engine/secrets}
         target: /run/flow-secrets
         read_only: true
@@ -105,8 +112,56 @@ services:
       - backend
       - frontend
 
+  migrate:
+    image: flow-ai-engine:local
+    build: *flow-build
+    command: ["node", "scripts/migrate-db.mjs"]
+    restart: "no"
+    user: "1000:1000"
+    mem_limit: 192m
+    memswap_limit: 192m
+    read_only: true
+    environment:
+      DATABASE_URL: mysql://flow_ai:${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}@mysql:3306/flow_ai_engine
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [backend]
+
+  worker:
+    image: flow-ai-engine:local
+    build: *flow-build
+    command: ["node", "dist/index.js", "--worker"]
+    restart: unless-stopped
+    user: "1000:1000"
+    mem_limit: 416m
+    mem_reservation: 128m
+    memswap_limit: 416m
+    environment:
+      <<: *flow-environment
+      FLOW_PROCESS_ROLE: worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    volumes:
+      - flow_ai_artifacts:/var/lib/flow-ai/artifacts
+      - *asset-cache
+      - *runtime-secrets
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [backend, frontend]
+
 volumes:
   flow_ai_mysql_data:
+  flow_ai_artifacts:
 
 networks:
   backend:

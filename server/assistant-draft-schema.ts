@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { maxDataflowReadRows } from "../shared/dataflow-read-limit";
 import { getAllowedFlowNodeTypes } from "../shared/flow-profile-contract";
 import type { FlowType } from "../shared/workflow-node-contract";
 
@@ -68,7 +69,7 @@ const nativeTypes = Object.keys(nativeDraftFields) as [
 const asset = {
   asset: field.describe("本项目资产的全名或真实 ID"),
   versionId: draftProjectId.optional(),
-  limit: z.number().int().min(1).max(1000).optional(),
+  limit: z.number().int().min(1).max(maxDataflowReadRows).optional(),
 };
 const graphNode = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.enum(["start", "end", "state"]) }),

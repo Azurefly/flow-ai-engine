@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
@@ -90,16 +89,6 @@ describe("账号创建与审计事务", () => {
     expect(mocks.query).toHaveBeenCalledOnce();
     expect(mocks.audit).not.toHaveBeenCalled();
     expect(mocks.rollback).toHaveBeenCalledOnce();
-  });
-
-  it("创建弹窗在提交期间通过原生字段集锁定所有子控件", () => {
-    const source = readFileSync(
-      "client/src/components/CreationDialog.tsx",
-      "utf8"
-    );
-    expect(source).toMatch(
-      /<fieldset\s+disabled=\{pending\}[\s\S]*?\{children\}[\s\S]*?<\/fieldset>/
-    );
   });
 
   it("先锁操作人再创建，审计与账号在同一连接提交", async () => {

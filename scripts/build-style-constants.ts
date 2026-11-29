@@ -16,7 +16,7 @@ export function compactStyleConstants(
     if (
       node.type === "Literal" &&
       typeof node.value === "string" &&
-      node.value.length > 12 &&
+      node.value.length >= 4 &&
       node.value.length < 8192 &&
       !/^(?:https?:|file:|assets\/|\.\.?\/)/.test(node.value) &&
       !/\.(?:js|mjs|cjs|css|wasm)(?:\?|$)/.test(node.value) &&

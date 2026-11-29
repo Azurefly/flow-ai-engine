@@ -1,47 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { TestResultCollector } from "./helpers/test-harness";
-import {
-  checkLoginRateLimit,
-  clearLoginFailures,
-  loginRateLimitKey,
-  recordLoginFailure,
-} from "../../server/_core/login-rate-limit";
+import { nextFailureWindow, loginRateLimitKey } from "../../server/_core/login-rate-limit";
 
 describe("功能测试 - 模块 7：内部身份中心与认证安全 (IAM & Auth)", () => {
   describe("登录认证、Session Cookie 与防爆破频率限制", () => {
-    it("登录失败防爆破限制：5 次失败锁定与重试头生成", () => {
+    it("同一账号与来源共享窗口，第五次失败锁定，锁定期内的重复请求不延长窗口", () => {
       const start = performance.now();
 
-      const testKey = loginRateLimitKey("malicious_tester", "127.0.0.1");
-      clearLoginFailures(testKey);
-
-      // Attempt 1 to 4 should be allowed
+      const at = Date.now();
+      expect(loginRateLimitKey(" Fixture ", "127.0.0.1")).toEqual(loginRateLimitKey("fixture", "127.0.0.1"));
+      let window = { failures: 0, firstFailureAt: at, lockedUntil: 0, lockLevel: 0 };
       for (let i = 1; i <= 4; i++) {
-        const failure = recordLoginFailure(testKey);
-        expect(failure.allowed).toBe(true);
+        window = nextFailureWindow(window, at);
+        expect(window).toMatchObject({ failures: i, lockedUntil: 0 });
       }
-
-      // Attempt 5 exceeds threshold
-      const fifth = recordLoginFailure(testKey);
-      expect(fifth.allowed).toBe(false);
-      expect(fifth.retryAfterSeconds).toBeGreaterThan(0);
-
-      // Subsequent check should be locked
-      const check = checkLoginRateLimit(testKey);
-      expect(check.allowed).toBe(false);
-      expect(check.retryAfterSeconds).toBeGreaterThan(0);
-
-      // Clear allows login again
-      clearLoginFailures(testKey);
-      const afterClear = checkLoginRateLimit(testKey);
-      expect(afterClear.allowed).toBe(true);
+      const locked = nextFailureWindow(window, at);
+      expect(locked.lockedUntil).toBe(at + 30_000);
+      expect(nextFailureWindow(locked, at + 1000)).toEqual(locked);
+      expect(nextFailureWindow(locked, at + 16 * 60_000)).toMatchObject({ failures: 1, lockLevel: 0, lockedUntil: 0 });
 
       TestResultCollector.record({
         testId: "TC-MOD7-RATE-001",
         name: "登录失败防爆破频率锁定与解锁执行效果",
         category: "contract",
         module: "内部身份中心",
-        target: "checkLoginRateLimit",
+        target: "nextFailureWindow",
         status: "passed",
         start,
       });

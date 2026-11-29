@@ -31,13 +31,7 @@ backups/
 htmlcov/
 .tox/
 .nox/
-01-test/018-测试报告/
-01-test/remote-verify-screenshots/
-01-test/016-数据库测试/aiflow_modules_SQL.md
-01-test/016-数据库测试/database_init.sql
-01-test/**/reports/
-01-test/**/screenshots/
-01-test/**/.auth/
+/01-test/
 tests/**/reports/
 tests/**/screenshots/
 tests/**/.auth/

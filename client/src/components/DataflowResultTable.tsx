@@ -12,20 +12,26 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 export function DataflowResultTable({
   rows,
   title = "最终结果预览",
+  pagination,
 }: {
   rows: Record<string, unknown>[];
   title?: string;
+  pagination?: { page: number; total: number; onPage: (page: number) => void };
 }) {
   const [page, setPage] = useState(0);
   const [cell, setCell] = useState<{ column: string; value: unknown; row: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const preview = dataflowResultPage(rows, page);
+  const count = pagination?.total ?? rows.length;
+  const preview = pagination
+    ? { page: pagination.page, pageCount: Math.max(1, Math.ceil(count / 10)), offset: pagination.page * 10, rows }
+    : dataflowResultPage(rows, page);
+  const selectPage = pagination?.onPage ?? setPage;
   const previewRows = preview.rows;
   const columns = useMemo(() => dataflowResultColumns(rows), [rows]);
   if (!columns.length)
     return (
       <p className="aiflow-type-body" data-result-empty="">
-        {title} · 共 {rows.length} 行
+        {title} · 共 {count} 行
       </p>
     );
   return (
@@ -37,7 +43,7 @@ export function DataflowResultTable({
         </h3>
         <span>
           第 {preview.page + 1} / {preview.pageCount} 页 · 每页 10 行 · 共{" "}
-          {rows.length} 行
+          {count} 行
         </span>
       </header>
       <p>
@@ -85,7 +91,7 @@ export function DataflowResultTable({
           size="sm"
           aria-label="结果上一页"
           disabled={preview.page === 0}
-          onClick={() => setPage(preview.page - 1)}
+          onClick={() => selectPage(preview.page - 1)}
         >
           上一页
         </Button>
@@ -95,7 +101,7 @@ export function DataflowResultTable({
           size="sm"
           aria-label="结果下一页"
           disabled={preview.page + 1 >= preview.pageCount}
-          onClick={() => setPage(preview.page + 1)}
+          onClick={() => selectPage(preview.page + 1)}
         >
           下一页
         </Button>

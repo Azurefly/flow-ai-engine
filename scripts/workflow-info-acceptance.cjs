@@ -8,7 +8,7 @@ const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
 // All real HTTP and browser traffic is restricted to the designated remote app.
 const base = acceptanceTarget(process.env) + "/";
@@ -486,7 +486,7 @@ const stable = row =>
     await page
       .getByRole("button", { name: "登录流程引擎", exact: true })
       .click();
-    await page.locator('input[type="password"]').waitFor({ state: "hidden" });
+    await page.locator("[data-workspace-header]").waitFor();
     await page.goto(base + "#/flows/workflow/" + flow.id + "/detail");
     const open = page.getByRole("button", {
       name: "编辑基本信息",

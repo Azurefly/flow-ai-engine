@@ -68,6 +68,9 @@ export function dataflowTerminalResults(output: unknown) {
               ? (row as Record<string, unknown>)
               : { value: row }
         ),
+        ...(terminal.rowsTruncated && typeof terminal.artifactId === "string"
+          ? { artifactId: terminal.artifactId as string, rowCount: Number(terminal.rowCount) }
+          : {}),
       },
     ];
   });

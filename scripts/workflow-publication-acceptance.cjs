@@ -1,16 +1,16 @@
-const { acceptanceTarget, acceptanceSsh } = require("./acceptance-target.cjs");
-const fixtureSsh = acceptanceSsh(process.env);
+const { acceptanceTarget } = require("./acceptance-target.cjs");
+const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 
-// All real HTTP and browser traffic is restricted to the designated remote app.
+// All real HTTP and browser traffic is restricted to the designated acceptance app.
 const base = acceptanceTarget(process.env) + "/";
 const tag = "uiconfig_" + randomBytes(6).toString("hex");
 const credentials = suffix => ({
@@ -30,20 +30,7 @@ const report = value => console.log(JSON.stringify(value));
 
 function remote(intent) {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ssh",
-      [
-        "-i",
-        fixtureSsh.key,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        fixtureSsh.target,
-        "sudo -n docker exec -i " + fixtureSsh.app + " node --input-type=module -",
-      ],
-      { windowsHide: true }
-    );
+    const child = startFixture();
     let stdout = "",
       stderr = "";
     child.stdout.on("data", chunk => {
@@ -289,7 +276,7 @@ async function verifyPublication(page) {
       name: "取消发布“" + flow.name + "”",
       exact: true,
     });
-  const saveButton = () => page.getByRole("button", { name: /^保存画布/ });
+  const saveButton = () => page.getByRole("button", { name: /^保存草稿$/ });
   try {
     for (const flow of fixture.workflows) {
       await page.emulateMedia({
@@ -318,7 +305,7 @@ async function verifyPublication(page) {
       if (flow.flowType === "control") {
         await expect(dialog.getByRole("alert")).toBeVisible();
         const hiddenSave = page.getByRole("button", {
-          name: /^保存画布/,
+          name: /^保存草稿$/,
           includeHidden: true,
         });
         await expect(hiddenSave).toBeEnabled();
@@ -716,7 +703,7 @@ async function verifyPublication(page) {
       assert.equal((await unpublish).status(), 200);
       await expect(dialog).toHaveCount(0);
       await expect(field).toHaveValue(draft);
-      const save = page.getByRole("button", { name: /^保存画布/ });
+      const save = page.getByRole("button", { name: /^保存草稿$/ });
       await expect(save).toBeEnabled();
       const submitted = page.waitForResponse(
         r =>

@@ -372,6 +372,13 @@
       "when": 1795392000000,
       "tag": "0052_assistant_workspace_default",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "5",
+      "when": 1795932511838,
+      "tag": "0053_runtime_scaling",
+      "breakpoints": true
     }
   ]
 }

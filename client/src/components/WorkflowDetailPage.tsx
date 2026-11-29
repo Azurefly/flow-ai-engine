@@ -86,8 +86,8 @@ export function WorkflowDetailPage({
         data-aiflow-context-header
         className="rounded-lg border border-border bg-card shadow-sm"
       >
-        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
+        <div className="flow-detail-heading flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flow-detail-identity min-w-0">
             <Button
               type="button"
               variant="ghost"
@@ -172,13 +172,13 @@ export function WorkflowDetailPage({
               activeSection={section.value}
               canvas={
                 <div className="overflow-hidden rounded-lg border border-border bg-card">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                  <div className="flow-detail-preview-heading flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
                     <div>
                       <h2 className="text-sm font-semibold text-foreground">
                         流程图
                       </h2>
                       <p className="aiflow-type-body mt-0.5 text-muted-foreground">
-                        只读预览；流程定义不会在此页面修改。
+                        只读预览
                       </p>
                     </div>
                     <div

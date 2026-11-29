@@ -1,38 +1,19 @@
-import { describe, expect, it, beforeEach } from "vitest";
-import {
-  checkLoginRateLimit,
-  clearLoginFailures,
-  loginRateLimitKey,
-  recordLoginFailure,
-  resetLoginRateLimitForTests,
-} from "./_core/login-rate-limit";
+import { describe, expect, it } from "vitest";
+import { loginRateLimitKey, nextFailureWindow } from "./_core/login-rate-limit";
 
-describe("login rate limit", () => {
-  beforeEach(() => resetLoginRateLimitForTests());
-
-  it("locks an account and source pair after repeated failures", () => {
-    const key = loginRateLimitKey("Admin", "203.0.113.10");
-    for (let i = 0; i < 4; i += 1)
-      expect(recordLoginFailure(key, 1000 + i).allowed).toBe(true);
-    const locked = recordLoginFailure(key, 2000);
-    expect(locked.allowed).toBe(false);
-    expect(locked.retryAfterSeconds).toBe(30);
-    expect(checkLoginRateLimit(key, 2000).allowed).toBe(false);
-
-    for (let i = 0; i < 5; i += 1) recordLoginFailure(key, 32001 + i);
-    expect(checkLoginRateLimit(key, 32005)).toMatchObject({
-      allowed: false,
-      retryAfterSeconds: 60,
+describe("登录失败窗口", () => {
+  it("锁定期间并发返回的失败维持原截止时间，过期后重新计数", () => {
+    const first = { failures: 4, firstFailureAt: 1000, lockedUntil: 0, lockLevel: 0 };
+    const locked = nextFailureWindow(first, 2000);
+    expect(locked.lockedUntil).toBe(32000);
+    expect(nextFailureWindow(locked, 31000)).toEqual(locked);
+    expect(nextFailureWindow({ ...locked, failures: 4 }, 32001).lockedUntil).toBe(92001);
+    expect(nextFailureWindow(locked, 1_000_000)).toEqual({
+      failures: 1, firstFailureAt: 1_000_000, lockedUntil: 0, lockLevel: 0,
     });
   });
-
-  it("expires the window and clears failures after successful login", () => {
-    const key = loginRateLimitKey("user", "198.51.100.2");
-    recordLoginFailure(key, 1000);
-    expect(checkLoginRateLimit(key, 1000).allowed).toBe(true);
-    expect(checkLoginRateLimit(key, 901001).allowed).toBe(true);
-    recordLoginFailure(key, 2000);
-    clearLoginFailures(key);
-    expect(checkLoginRateLimit(key, 2000).allowed).toBe(true);
+  it("各副本使用相同的账号和来源标识", () => {
+    expect(loginRateLimitKey(" Admin ", "LOCAL")).toBe(loginRateLimitKey("admin", "local"));
+    expect(loginRateLimitKey("Admin", "local")).not.toBe(loginRateLimitKey("Admin", "another"));
   });
 });

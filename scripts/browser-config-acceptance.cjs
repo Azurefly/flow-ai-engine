@@ -1,14 +1,14 @@
-const { acceptanceTarget, acceptanceSsh } = require("./acceptance-target.cjs");
-const fixtureSsh = acceptanceSsh(process.env);
+const { acceptanceTarget } = require("./acceptance-target.cjs");
+const { browserFixtureProcess } = require("./browser-fixture-process.cjs");
+const startFixture = browserFixtureProcess(process.env);
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
   chromium,
   expect,
-} = require("../01-test/014-自动化脚本/e2e/node_modules/@playwright/test");
+} = require("../tests/automation/e2e/node_modules/@playwright/test");
 const root = path.resolve(__dirname, "..");
 const base = acceptanceTarget(process.env) + "/";
 const verifyUpdated = process.env.FLOW_UI_EXPECT_UPDATED === "1";
@@ -42,20 +42,7 @@ const helper = fs.readFileSync(
 
 function remoteOnce(intent) {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ssh",
-      [
-        "-i",
-        fixtureSsh.key,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        fixtureSsh.target,
-        "sudo -n docker exec -i " + fixtureSsh.app + " node --input-type=module -",
-      ],
-      { windowsHide: true }
-    );
+    const child = startFixture();
     let stdout = "",
       stderr = "";
     child.stdout.on("data", chunk => {
@@ -179,7 +166,7 @@ function executable() {
     await page
       .getByRole("button", { name: "登录流程引擎", exact: true })
       .click();
-    await page.locator('input[type="password"]').waitFor({ state: "hidden" });
+    await page.locator("[data-workspace-header]").waitFor();
     await page
       .getByText("正在读取当前账号可见的业务项目…", { exact: true })
       .waitFor({ state: "hidden" });
@@ -345,11 +332,11 @@ function executable() {
         const original = await read();
         await changeNode(page, "甲页已保存");
         let response = page.waitForResponse(row => row.url().includes("workflow.update") && row.request().method() === "POST");
-        await page.getByRole("button", { name: /保存画布/ }).click();
+        await page.getByRole("button", { name: /^保存草稿$/ }).click();
         assert.equal((await response).status(), 200);
         await changeNode(second, "乙页未保存");
         response = second.waitForResponse(row => row.url().includes("workflow.update") && row.request().method() === "POST");
-        await second.getByRole("button", { name: /保存画布/ }).click();
+        await second.getByRole("button", { name: /^保存草稿$/ }).click();
         assert.equal((await response).status(), 409);
         const conflict = second.getByRole("dialog");
         await conflict.getByText("流程已被更新，当前修改已保留", { exact: true }).waitFor();
@@ -365,13 +352,13 @@ function executable() {
         await conflict.getByRole("button", { name: "保留并继续编辑", exact: true }).click();
         assert.equal(await second.getByLabel("节点名称", { exact: true }).inputValue(), "乙页未保存");
         response = second.waitForResponse(row => row.url().includes("workflow.update") && row.request().method() === "POST");
-        await second.getByRole("button", { name: /保存画布/ }).click();
+        await second.getByRole("button", { name: /^保存草稿$/ }).click();
         assert.equal((await response).status(), 409);
         await conflict.getByRole("button", { name: "读取最新版本并替换画布", exact: true }).click();
         await conflict.waitFor({ state: "hidden" });
         await changeNode(second, "乙页合并后保存");
         response = second.waitForResponse(row => row.url().includes("workflow.update") && row.request().method() === "POST");
-        await second.getByRole("button", { name: /保存画布/ }).click();
+        await second.getByRole("button", { name: /^保存草稿$/ }).click();
         assert.equal((await response).status(), 200);
         const merged = await read();
         assert.equal(merged.definition.nodes.find(node => node.id === "review").name, "乙页合并后保存");
@@ -390,7 +377,7 @@ function executable() {
       await page.locator("[data-workflow-draft-error]").waitFor();
       assert.equal(await page.getByLabel("最多返回次数").inputValue(), "");
       assert.equal(await page.getByLabel("最多返回次数").getAttribute("aria-invalid"), "true");
-      assert.equal(await page.getByRole("button", { name: /保存画布/ }).isDisabled(), true);
+      assert.equal(await page.getByRole("button", { name: /^保存草稿$/ }).isDisabled(), true);
       assert.equal(await page.getByRole("button", { name: "发布", exact: true }).isDisabled(), true);
       const writes = [];
       const observeWrite = request => { if (request.method() === "POST" && /workflow\.(update|publish|run)/.test(request.url())) writes.push(request.url()); };
@@ -422,7 +409,7 @@ function executable() {
       await page.getByLabel("恢复配置面板", { exact: true }).click();
       await page.locator("[data-loop-policy-editor]").waitFor();
       let saved = page.waitForResponse(response => response.url().includes("workflow.update") && response.request().method() === "POST" && response.status() === 200);
-      await page.getByRole("button", { name: /保存画布/ }).click();
+      await page.getByRole("button", { name: /^保存草稿$/ }).click();
       await saved;
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.locator("[data-workflow-editor]").waitFor();
@@ -434,7 +421,7 @@ function executable() {
       await page.getByLabel("启用循环返回上限").check();
       await page.getByLabel("最多返回次数").fill("3");
       saved = page.waitForResponse(response => response.url().includes("workflow.update") && response.request().method() === "POST" && response.status() === 200);
-      await page.getByRole("button", { name: /保存画布/ }).click();
+      await page.getByRole("button", { name: /^保存草稿$/ }).click();
       await saved;
       await page.setViewportSize({ width: 390, height: 844 });
       await page.getByLabel("定位并配置连线").selectOption("back");
@@ -614,7 +601,7 @@ function executable() {
       const workflow = fixture.workflows.find(flow => flow.flowType === "state");
       await page.goto(`${base}#/flows/workflow/${workflow.id}/editor`, { waitUntil: "domcontentloaded" });
       await page.locator("[data-workflow-editor]").waitFor();
-      await page.getByRole("tab", { name: "已启动流程", exact: true }).click();
+      await page.getByRole("link", { name: "已启动流程", exact: true }).click();
       await page.locator("[data-workbench-view-navigation]").waitFor();
       await page.evaluate(() => history.back());
       await page.locator("[data-workflow-editor]").waitFor();
@@ -622,7 +609,7 @@ function executable() {
       const name = page.getByLabel("节点名称", { exact: true });
       const original = await name.inputValue();
       await name.fill(`${original}未保存导航校验`);
-      await page.getByRole("tab", { name: "流程设计", exact: true }).click();
+      await page.getByRole("link", { name: "流程设计", exact: true }).click();
       const warning = page.getByRole("dialog", { name: "离开前保留流程修改", exact: true });
       await warning.getByRole("button", { name: "继续编辑", exact: true }).click();
       assert.equal(await name.inputValue(), `${original}未保存导航校验`);
@@ -651,9 +638,9 @@ function executable() {
           await page.getByRole("button", { name: "刷新页面", exact: true }).click();
         }
         if (verifyTaskDraft) {
-          await page.getByRole("tab", { name: "流程设计", exact: true }).click();
+          await page.getByRole("link", { name: "流程设计", exact: true }).click();
           await page.locator("[data-aiflow-business-center]").waitFor();
-          await page.getByRole("tab", { name: "已启动流程", exact: true }).click();
+          await page.getByRole("link", { name: "已启动流程", exact: true }).click();
           await page.locator("[data-workbench-view-navigation]").waitFor();
         }
         await page.locator("[data-workbench-view-navigation]").getByRole("button", { name: "待办", exact: true }).click();
@@ -825,7 +812,7 @@ function executable() {
     }
     await page.goto(`${base}#/system/identity`, { waitUntil: "domcontentloaded" });
     await page
-      .getByPlaceholder("搜索名称、账号或邮箱", { exact: true })
+      .getByPlaceholder("搜索姓名、账号或邮箱", { exact: true })
       .fill(login.username);
     await page
       .getByRole("button")
@@ -976,7 +963,7 @@ function executable() {
         "Status verification requires account creation verification"
       );
       await page.setViewportSize({ width: 1440, height: 1000 });
-      const search = page.getByPlaceholder("搜索名称、账号或邮箱", {
+      const search = page.getByPlaceholder("搜索姓名、账号或邮箱", {
         exact: true,
       });
       await search.fill(login.username);
@@ -1090,7 +1077,7 @@ function executable() {
         .waitFor();
       assert(page.url().endsWith("#/system/identity"));
       await page
-        .getByPlaceholder("搜索名称、账号或邮箱", { exact: true })
+        .getByPlaceholder("搜索姓名、账号或邮箱", { exact: true })
         .fill(memberLogin.username);
       await page
         .getByRole("button")
@@ -1121,7 +1108,7 @@ function executable() {
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.locator("[data-aiflow-business-center]").waitFor();
       assert.equal(
-        await page.getByRole("tab", { name: "系统配置", exact: true }).count(),
+        await page.getByRole("link", { name: "系统配置", exact: true }).count(),
         0
       );
       assert.equal(

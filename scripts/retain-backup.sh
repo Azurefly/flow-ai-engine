@@ -26,7 +26,7 @@ while IFS= read -r -d '' entry; do
   resolved="$(realpath -e -- "$entry")"
   [[ "$resolved" == "$backup_root/"* && "$resolved" != "$backup_root" && "$resolved" != "$keep_dir" ]] || die 'Deletion target escaped backup directory; nothing deleted'
   [[ -d "$entry" ]] || die 'Managed backup entry is not a directory; nothing deleted'
-  [[ -z "$(find "$entry" -mindepth 1 \( ! -type f -o ! -name 'mysql-*.sql.gz' \) -print -quit)" ]] || die 'Unexpected content in managed backup; nothing deleted'
+  [[ -z "$(find "$entry" -mindepth 1 \( ! -type f -o \( ! -name 'mysql-*.sql.gz' -a ! -name 'artifacts.tar.gz' \) \) -print -quit)" ]] || die 'Unexpected content in managed backup; nothing deleted'
   stale+=("$entry")
 done < <(find "$backup_root" -mindepth 1 -maxdepth 1 -print0)
 if ((${#stale[@]})); then rm -rf -- "${stale[@]}"; fi

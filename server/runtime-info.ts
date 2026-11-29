@@ -5,9 +5,10 @@ import { getWorkflowWorkerStatus } from "./workflow-worker";
 import { getRuntimeModels } from "./workflow-engine";
 import { getSharedPool } from "./db";
 import { assistantHistoryIndexes } from "./assistant-history-query";
+import { effectiveWorkerStatus } from "./worker-presence";
 
-export const DATABASE_MIGRATION_VERSION = "0052_assistant_workspace_default";
-export const DATABASE_MIGRATION_EPOCH = 1795392000000;
+export const DATABASE_MIGRATION_VERSION = "0053_runtime_scaling";
+export const DATABASE_MIGRATION_EPOCH = 1795932511838;
 export const DATABASE_REQUIRED_COLUMN_COUNT = 85;
 export const PUBLIC_APP_VERSION = "1.0.0";
 
@@ -23,8 +24,7 @@ function db() {
   return getSharedPool();
 }
 
-export function getCapabilityStatus(llm?: { configured: boolean; message: string }) {
-  const worker = getWorkflowWorkerStatus();
+export function getCapabilityStatus(llm?: { configured: boolean; message: string }, worker = getWorkflowWorkerStatus()) {
   return [
     {
       id: "state-control-workflow",
@@ -59,7 +59,7 @@ export function getCapabilityStatus(llm?: { configured: boolean; message: string
   ] as const;
 }
 
-export function getRuntimeInfo(llm?: { configured: boolean; message: string }) {
+export function getRuntimeInfo(llm?: { configured: boolean; message: string }, worker = getWorkflowWorkerStatus()) {
   return {
     buildId:
       process.env.BUILD_ID ||
@@ -70,8 +70,8 @@ export function getRuntimeInfo(llm?: { configured: boolean; message: string }) {
     imageId: process.env.IMAGE_ID || process.env.IMAGE_DIGEST || "not-injected",
     migrationVersion: DATABASE_MIGRATION_VERSION,
     nodeEnv: process.env.NODE_ENV || "development",
-    worker: getWorkflowWorkerStatus(),
-    capabilities: getCapabilityStatus(llm),
+    worker,
+    capabilities: getCapabilityStatus(llm, worker),
   };
 }
 
@@ -92,7 +92,7 @@ export async function checkReadiness() {
       `SELECT COUNT(DISTINCT table_name) AS count
          FROM information_schema.tables
         WHERE table_schema=DATABASE()
-          AND table_name IN ('workflow_run_job','workflow_task_group','workflow_outbox_event','workflow_state_transition','project_service_endpoint','workflow_wait_subscription','workflow_milestone','workflow_task_schedule','dataflow_run_job','dataflow_node_run','dataflow_dataset_artifact','dataflow_lineage_edge','data_source_test_run','resource_creation_request','workflow_creation_request','assistant_agent','assistant_session','assistant_turn','project_import_batch','project_import_row','dataflow_manual_receipt','assistant_turn_job','data_connector_page','data_connector_version','data_connector_write','directory_import_batch','workflow_run_link')`
+          AND table_name IN ('workflow_run_job','workflow_task_group','workflow_outbox_event','workflow_state_transition','project_service_endpoint','workflow_wait_subscription','workflow_milestone','workflow_task_schedule','dataflow_run_job','dataflow_node_run','dataflow_dataset_artifact','dataflow_lineage_edge','data_source_test_run','resource_creation_request','workflow_creation_request','assistant_agent','assistant_session','assistant_turn','project_import_batch','project_import_row','dataflow_manual_receipt','assistant_turn_job','data_connector_page','data_connector_version','data_connector_write','directory_import_batch','workflow_run_link','login_failure_window','worker_heartbeat')`
     );
     const [columnRows] = await db().query<mysql.RowDataPacket[]>(
       `SELECT COUNT(*) AS count
@@ -194,7 +194,7 @@ export async function checkReadiness() {
     const latestMigrationAt = Number(migrationRows[0]?.latestMigrationAt ?? 0);
     const complete =
       latestMigrationAt >= DATABASE_MIGRATION_EPOCH &&
-      Number(tableRows[0]?.count ?? 0) === 27 &&
+      Number(tableRows[0]?.count ?? 0) === 29 &&
       Number(columnRows[0]?.count ?? 0) === DATABASE_REQUIRED_COLUMN_COUNT &&
       Number(indexRows[0]?.count ?? 0) === 26 &&
       Number(projectUnitCollationRows[0]?.count ?? 0) === 3 &&
@@ -214,7 +214,7 @@ export async function checkReadiness() {
     };
     checks.migrations = { ok: false, message: "database check failed" };
   }
-  const worker = getWorkflowWorkerStatus();
+  const worker = await effectiveWorkerStatus().catch(() => getWorkflowWorkerStatus());
   checks.worker = worker.started
     ? { ok: true, message: worker.processing ? "processing" : "idle" }
     : { ok: false, message: "worker is not started" };
@@ -241,6 +241,6 @@ export async function checkReadiness() {
   return {
     ready: Object.values(checks).every(check => check.ok),
     checks,
-    runtime: getRuntimeInfo(llmStatus),
+    runtime: getRuntimeInfo(llmStatus, worker),
   };
 }

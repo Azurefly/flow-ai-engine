@@ -16,6 +16,7 @@ const surfaceClass7 = "aiflow-type-control inline-flex min-h-11 items-center fon
 const surfaceClass8 = ("aiflow-type-control grid gap-1 font-medium " + mutedToneClass);
 import { dataflowGraphRun } from "@shared/dataflow-run-view";
 import { DataflowResultTable } from "./DataflowResultTable";
+import { DataflowArtifactTable } from "./DataflowArtifactTable";
 import { RunInstancePage, useRunInstanceReturn } from "./RunInstancePage";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import "./dataflow-run-inspection.css";
@@ -1488,7 +1489,9 @@ function DataflowRunOutput({ run, workspace = false }: { run: any; workspace?: b
         <TabsContent value="graph" forceMount>
           <Suspense fallback={<p role="status">正在加载实例流程图…</p>}>
             <RunExecutionCanvas key={run.id} run={graphRun} workspace={workspace} renderDataOutput={record => (
-              Array.isArray(record.outputJson?.rows)
+              record.outputJson?.rowsTruncated && record.outputJson?.artifactId
+                ? <DataflowArtifactTable key={record.id} projectId={run.projectId} runId={run.id} artifactId={record.outputJson.artifactId} title="节点输出预览" />
+                : Array.isArray(record.outputJson?.rows)
                 ? <DataflowResultTable key={record.id} rows={record.outputJson.rows} title="节点输出预览" />
                 : null
             )} />
@@ -1514,7 +1517,9 @@ function DataflowRunOutput({ run, workspace = false }: { run: any; workspace?: b
               </select>
             </label>
           )}
-          {(terminal || lastNode) && <DataflowResultTable key={selectedTerminal} rows={terminalRows} title={terminal ? `最终结果预览 · ${terminal.name}` : "最终结果预览"} />}
+          {terminal?.artifactId
+            ? <DataflowArtifactTable key={terminal.artifactId} projectId={run.projectId} runId={run.id} artifactId={terminal.artifactId} title={`最终结果预览 · ${terminal.name}`} />
+            : (terminal || lastNode) && <DataflowResultTable key={selectedTerminal} rows={terminalRows} title={terminal ? `最终结果预览 · ${terminal.name}` : "最终结果预览"} />}
 
           <div data-result-raw="">
             <button

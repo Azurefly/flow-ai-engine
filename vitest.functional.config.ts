@@ -5,6 +5,7 @@ const root = path.resolve(import.meta.dirname);
 
 export default defineConfig({
   root,
+  esbuild: { jsx: "automatic" },
   resolve: {
     alias: {
       "@": path.resolve(root, "client", "src"),
@@ -14,7 +15,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["tests/functional/**/*.functional.test.ts"],
+    include: ["tests/functional/**/*.functional.test.{ts,tsx}"],
     testTimeout: 30000,
   },
 });

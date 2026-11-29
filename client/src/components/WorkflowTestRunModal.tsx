@@ -1,3 +1,4 @@
+import { DataflowArtifactTable } from "./DataflowArtifactTable";
 // Reuse one static class token; emitted class values and handlers are unchanged.
 const mutedToneClass = "text-muted-foreground";
 import { DataflowCancelControl, DataflowCancellationInfo } from "./DataflowCancelControl";
@@ -310,6 +311,7 @@ export default function WorkflowTestRunModal({
     () => (isDataflow ? dataflowTerminalResults(currentRun?.output) : []),
     [isDataflow, currentRun?.output]
   );
+  const terminal = dataResults[selectedTerminal];
   // Derive tabular rows from output if available
   const outputRows = useMemo(() => {
     if (!currentRun?.output) return null;
@@ -984,7 +986,7 @@ export default function WorkflowTestRunModal({
                           >
                             {dataResults.map((result, index) => (
                               <option key={index} value={index}>
-                                {result.name} · {result.rows.length} 行
+                                {result.name} · {result.rowCount ?? result.rows.length} 行
                               </option>
                             ))}
                           </select>
@@ -1003,7 +1005,7 @@ export default function WorkflowTestRunModal({
                           </span>
                           {outputRows && (
                             <span className={"text-xs " + mutedToneClass}>
-                              (共 {outputRows.length} 行记录)
+                              (共 {terminal?.rowCount ?? outputRows.length} 行记录)
                             </span>
                           )}
                         </div>
@@ -1059,7 +1061,9 @@ export default function WorkflowTestRunModal({
                       </div>
 
                       {/* Tabular Data View */}
-                      {outputRows && resultDisplayMode === "table" ? (
+                      {terminal?.artifactId && activeRunId && workflow?.projectId && resultDisplayMode === "table" ? (
+                        <DataflowArtifactTable key={terminal.artifactId} projectId={workflow.projectId} runId={activeRunId} artifactId={terminal.artifactId} title={terminal.name} />
+                      ) : outputRows && resultDisplayMode === "table" ? (
                         <div className="space-y-2">
                           <div className="overflow-x-auto rounded border border-border max-h-[360px]">
                             <table className="w-full text-left text-xs">

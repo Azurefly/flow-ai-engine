@@ -117,7 +117,7 @@ describe("工作流资源级运行权限", () => {
         [workflowId, owner.id, "资源权限集成测试", JSON.stringify(definition)]
       );
       await pool.query(
-        "INSERT INTO workflow_member (id,workflowId,userId,role,effectiveFrom,grantedByUserId) VALUES (?,?,?,'owner',NOW(),?),(?,?,?,'viewer',NOW(),?)",
+        "INSERT INTO workflow_member (id,workflowId,userId,role,effectiveFrom,grantedByUserId) VALUES (?,?,?,'owner',UTC_TIMESTAMP(),?),(?,?,?,'viewer',UTC_TIMESTAMP(),?)",
         [
           randomUUID(),
           workflowId,

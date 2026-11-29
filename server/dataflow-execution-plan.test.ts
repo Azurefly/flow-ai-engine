@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { assertWorkflowExecutionPlan } from "./workflow-compiler";
 import { describe, expect, it } from "vitest";
 import { compileDataflowExecutionPlan } from "./p2-service";
 
@@ -71,24 +71,12 @@ describe("数据流 ExecutionPlan V2 基线", () => {
     expect(second.planHash).toBe(first.planHash);
   });
 
-  it("运行时只消费已校验计划并将计划与 requestId 固化到运行记录", () => {
-    const source = readFileSync(
-      new URL("./p2-service.ts", import.meta.url),
-      "utf8"
-    );
-    expect(source).toContain("assertWorkflowExecutionPlan(");
-    expect(source).toContain("job.executionPlan,");
-    expect(source).toContain("export async function runDataflowJobOnce(");
-    const admission = source.slice(
-      source.indexOf("export async function runDataflow("),
-      source.indexOf("/** Only internal plans")
-    );
-    expect(admission).not.toContain("await runDataflowJobOnce(");
-    expect(source).toContain(
-      "executionPlanJson,executionPlanHash,executionSource,definitionVersion,requestId"
-    );
-    expect(source).toContain(
-      "const queue = [...executionPlan.topologicalOrder]"
-    );
+  it("校验跨队列持久化后回读的计划、哈希和执行类型", () => {
+    const { plan, planHash } = compileDataflowExecutionPlan(definition);
+    const restored = JSON.parse(JSON.stringify(plan));
+    expect(assertWorkflowExecutionPlan(restored, planHash, "data")).toEqual(plan);
+    expect(() => assertWorkflowExecutionPlan(restored, planHash, "control")).toThrow();
+    restored.topologicalOrder.reverse();
+    expect(() => assertWorkflowExecutionPlan(restored, planHash, "data")).toThrow("哈希");
   });
 });

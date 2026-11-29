@@ -12,7 +12,7 @@ GitHub 的 [主应用回归](../../.github/workflows/ci.yml)在提交到 `codex/
 | 功能与场景 | 多角色或业务场景规则的组合。核对每个用例使用的替身与真实依赖 | [功能配置](../../vitest.functional.config.ts)、[场景配置](../../vitest.scenario.config.ts) |
 | 真实 MySQL | SQL、锁、事务回滚、快照、持久作业、同一请求竞争 | [MySQL 配置](../../vitest.mysql.config.ts)，使用本轮专用数据库 |
 | HTTP 与运行时 | 正常 tRPC 身份和 Cookie、路由、版本、真正的 Worker 领取和终态、跨请求可见性 | [发布验收示例](../../scripts/remote-deployment-acceptance.mjs)、[显式目标检查](../../scripts/router-acceptance-safety.mjs) |
-| 真实浏览器 | 可定位并完成操作、键盘、焦点、减少动效、错误恢复、刷新后回读 | [浏览器用例目录](../../01-test/014-自动化脚本/e2e/README.md) |
+| 真实浏览器 | 可定位并完成操作、键盘、焦点、减少动效、错误恢复、刷新后回读 | [浏览器用例目录](../../tests/automation/e2e/README.md) |
 | 部署及第三方 | 线上实际镜像、外部服务的回执、取消、送达与授权范围 | [部署说明](../deployment-linux-docker.md)、[供应商专用配置](../../vitest.provider.config.ts) |
 
 产品发布验收面向电脑网页端。运行 [产品验收脚本](../../scripts/product-release-acceptance.mts) 前向当前会话注入下文说明的目标和账号变量，再在仓库根目录执行 `node --import tsx scripts/product-release-acceptance.mts`。脚本通过 HTTP 创建专属合成部门、账号和项目，正式发起三类流程并读取已持久化记录。结束后归档项目、停用夹具并注销。桌面浏览器验证另记录视口、用户动作、实际运行编号和截图。[验收断言和外部依赖](optimization/PRODUCT-RELEASE.md)
@@ -50,6 +50,8 @@ pnpm exec vitest run --config vitest.unit.config.ts server/workflow-ui-regressio
 先核对创建、归档、删除和保留的夹具。远程保留审计行时写明数量和归属。将截图与脱敏报告放在 `.cache/`，对外的开发文档保留行为、复验步骤与验收门槛。出现失败，先确认测试使用的版本、目标、等待条件和夹具归属，再分别登记产品缺陷、验收脚本缺陷和环境限制。
 
 ## 验收脚本的目标与数据
+
+运行 `node --import tsx scripts/evaluation-editor-acceptance.cjs` 可在已确认的独立环境测量工作区宽度、画布高度和全部节点检查器。浏览器依赖安装在 `tests/automation/e2e`。使用 `scripts/compose.ui-acceptance.yaml` 的本地夹具套件可以指定 `FLOW_ACCEPTANCE_LOCAL_CONTAINER`。脚本核对容器的验收标签和实际发布端口，目标应为该容器的 `127.0.0.1` 地址。
 
 历史 HTTP 与浏览器验收统一从 `FLOW_ACCEPTANCE_BASE_URL` 读取环境。写入确认 `FLOW_ACCEPTANCE_CONFIRM_WRITES` 必须等于该地址的精确 origin。远程测试使用 HTTPS，本机回环或专用隧道可用 HTTP。需要账号的脚本读取本次测试环境的用户名、密码。部分旧浏览器套件还会进入 Docker 准备夹具，这些套件必须指定同主机的 `FLOW_ACCEPTANCE_SSH_TARGET`、`FLOW_ACCEPTANCE_SSH_KEY`、`FLOW_ACCEPTANCE_APP_CONTAINER`，操作数据库容器的套件另需 `FLOW_ACCEPTANCE_MYSQL_CONTAINER`。确认全部指向专用环境再执行。
 

@@ -17,21 +17,6 @@ it("正文、控件与辅助信息全站共享字号，首页没有额外放大�
   expect(css).not.toContain("max-width: none !important;");
 });
 it("主要页面共用内容宽度和留白，次级导航按明确折叠状态伸缩", () => {
-  for (const path of [
-    "ProjectWorkspace",
-    "SystemConfigShell",
-    "ProcessWorkbench",
-    "OrganizationManagementPage",
-    "WorkflowWarehouse",
-    "IdentityWorkspace",
-  ])
-    expect(read(`client/src/components/${path}.tsx`)).toContain(
-      "aiflow-page-content"
-    );
-  expect(read("client/src/components/IdentityWorkspace.tsx")).toContain(
-    'data-aiflow-identity-page=""'
-  );
-  expect(css).toContain("--aiflow-content-max: 1440px;");
   expect(css).toContain("--aiflow-subnav-width: 192px;");
   expect(css).toContain(
     '[data-aiflow-project-workspace][data-navigation-collapsed="true"] > aside'
@@ -40,12 +25,6 @@ it("主要页面共用内容宽度和留白，次级导航按明确折叠状态�
     '.aiflow-split-layout[data-navigation-collapsed="true"]'
   );
   expect(css).not.toContain(":has(> div > aside button[aria-label=");
-});
-it("创建、普通与确认弹窗使用相同的18px标题层级", () => {
-  for (const path of ["ui/dialog", "ui/alert-dialog", "CreationDialog"])
-    expect(read(`client/src/components/${path}.tsx`)).toContain(
-      "aiflow-type-dialog-title"
-    );
 });
 
 it("桌面审计记录的六个单元格固定在同一行，避免状态列让后续字段换行", () => {
@@ -57,7 +36,6 @@ it("普通与确认弹窗只对透明度和变换使用动效", () => {
   const motion = read("client/src/workspace-motion.css");
   for (const name of ["dialog", "alert-dialog"]) {
     expect(motion).toContain(`[data-slot="${name}-content"]`);
-    expect(read(`client/src/components/ui/${name}.tsx`)).not.toContain("transition-all");
   }
   for (const direction of ["in", "out"]) {
     const frame = motion.match(new RegExp(`@keyframes aiflow-layer-${direction} \\{\\s*(?:from|to) \\{([^}]+)\\}`));

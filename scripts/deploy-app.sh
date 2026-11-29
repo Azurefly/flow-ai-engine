@@ -159,7 +159,12 @@ wait_for_app_health() {
 }
 
 verify_runtime_identity() {
-  local app_id running_image
+  local app_id running_image worker_ids worker_id
+  worker_ids="$(compose ps -q worker)"
+  [[ -n "$worker_ids" ]] || return 1
+  while IFS= read -r worker_id; do
+    [[ "$(docker_sudo inspect --format '{{.Image}} {{.State.Health.Status}}' "$worker_id")" == "$IMAGE_ID healthy" ]] || return 1
+  done <<< "$worker_ids"
   app_id="$(compose ps -q "$APP_SERVICE")"
   [[ -n "$app_id" ]] || return 1
   running_image="$(docker_sudo inspect --format '{{.Image}}' "$app_id")"
@@ -193,12 +198,39 @@ verify_runtime_identity() {
   '
 }
 
+restore_previous() {
+  [[ -n "$PREVIOUS_IMAGE_ID" ]] || return 1
+  local layout unfinished
+  layout="$(docker_sudo image inspect --format '{{index .Config.Labels "org.flow-ai-engine.worker-layout"}}' "$PREVIOUS_IMAGE_ID")"
+  if [[ "$layout" != split ]]; then
+    compose stop worker
+    unfinished="$(docker_sudo exec -i "$MYSQL_BEFORE_ID" sh -ec 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysql -uroot -BN "$MYSQL_DATABASE"' <<< "SELECT EXISTS(SELECT 1 FROM dataflow_run_job j JOIN dataflow_dataset_artifact a ON a.runId=j.runId WHERE j.status IN ('queued','leased') AND a.format='ndjson')")"
+    if [[ "$unfinished" != 0 ]]; then
+      compose start worker
+      die "A data run has an external checkpoint. The new worker was restarted to finish it before rollback."
+    fi
+  fi
+  docker_sudo image tag "$PREVIOUS_IMAGE_ID" "$IMAGE_NAME"
+  IMAGE_ID="$PREVIOUS_IMAGE_ID"
+  if [[ "$layout" == split ]]; then
+    compose up -d --no-deps --force-recreate worker
+  fi
+  compose up -d --no-deps --force-recreate "$APP_SERVICE"
+  wait_for_app_health || die "Automatic rollback did not become healthy; previous image tag: $ROLLBACK_TAG"
+}
+
 MYSQL_BEFORE_ID="$(compose ps -q "$MYSQL_SERVICE")"
 [[ -n "$MYSQL_BEFORE_ID" ]] || die "MySQL service is not running; refusing an app-only deployment"
 MYSQL_BEFORE_STARTED="$(docker_sudo inspect --format '{{.State.StartedAt}}' "$MYSQL_BEFORE_ID")"
 create_database_backup "$MYSQL_BEFORE_ID"
-sudo -n bash "$SCRIPT_DIR/retain-backup.sh" "$BACKUP_ROOT" "$VERIFIED_BACKUP_FILE"
 APP_BEFORE_ID="$(compose ps -q "$APP_SERVICE" 2>/dev/null || true)"
+if [[ -n "$APP_BEFORE_ID" ]] && docker_sudo exec "$APP_BEFORE_ID" test -d /var/lib/flow-ai/artifacts; then
+  artifact_backup="$(dirname "$VERIFIED_BACKUP_FILE")/artifacts.tar.gz"
+  docker_sudo exec "$APP_BEFORE_ID" tar -C /var/lib/flow-ai/artifacts -czf - . | sudo -n tee "$artifact_backup" >/dev/null
+  sudo -n chmod 0600 "$artifact_backup"
+  sudo -n tar -tzf "$artifact_backup" >/dev/null || die "Artifact backup verification failed"
+fi
+sudo -n bash "$SCRIPT_DIR/retain-backup.sh" "$BACKUP_ROOT" "$VERIFIED_BACKUP_FILE"
 PREVIOUS_IMAGE_ID=""
 ROLLBACK_TAG=""
 if [[ -n "$APP_BEFORE_ID" ]]; then
@@ -212,12 +244,15 @@ if [[ -n "${FLOW_PREBUILT_IMAGE_TAR:-}" ]]; then
   [[ "$FLOW_PREBUILT_IMAGE_TAR" == /* && -f "$FLOW_PREBUILT_IMAGE_TAR" && ! -L "$FLOW_PREBUILT_IMAGE_TAR" ]] || die "Prebuilt image must be an absolute regular file"
   [[ "${FLOW_PREBUILT_IMAGE_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] || die "Prebuilt image SHA256 is required"
   [[ "$(sha256sum "$FLOW_PREBUILT_IMAGE_TAR" | awk '{print $1}')" == "$FLOW_PREBUILT_IMAGE_SHA256" ]] || die "Prebuilt image archive SHA256 mismatch"
+  prebuilt_tag="${FLOW_PREBUILT_IMAGE_TAG:-$IMAGE_NAME}"
+  [[ "$prebuilt_tag" == "$IMAGE_NAME" || "$prebuilt_tag" =~ ^flow-ai-engine:release-[a-f0-9]{12}$ ]] || die "Invalid prebuilt release image tag"
   docker_sudo image load --input "$FLOW_PREBUILT_IMAGE_TAR"
-  IMAGE_BUILD_ID="$(docker_sudo image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE_NAME" | sed -n 's/^BUILD_ID=//p')"
+  IMAGE_BUILD_ID="$(docker_sudo image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$prebuilt_tag" | sed -n 's/^BUILD_ID=//p')"
   [[ "$IMAGE_BUILD_ID" == "$BUILD_ID" ]] || die "Prebuilt image source fingerprint mismatch"
-  IMAGE_BUILD_TIME="$(docker_sudo image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE_NAME" | sed -n 's/^BUILD_TIME=//p')"
+  IMAGE_BUILD_TIME="$(docker_sudo image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$prebuilt_tag" | sed -n 's/^BUILD_TIME=//p')"
   [[ "$IMAGE_BUILD_TIME" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "Prebuilt image build time is invalid"
   BUILD_TIME="$IMAGE_BUILD_TIME"
+  docker_sudo image tag "$prebuilt_tag" "$IMAGE_NAME"
   RELEASE_TAG="flow-ai-engine:release-${SOURCE_HASH:0:16}-${BUILD_TIME//:/-}"
   printf 'Verified prebuilt image: buildId=%s buildTime=%s\n' "$BUILD_ID" "$BUILD_TIME"
 else
@@ -235,15 +270,21 @@ else
   [[ "$ASSET_CACHE_DIR" == /* && "${ASSET_CACHE_DIR##*/}" == runtime-assets ]] || die "Invalid asset cache directory"
   sudo -n install -d -m 0755 -- "$ASSET_CACHE_DIR"
 fi
-compose up -d --no-deps --force-recreate "$APP_SERVICE"
-if ! wait_for_app_health; then
+if ! compose run --rm --no-deps migrate; then
+  if [[ -n "$PREVIOUS_IMAGE_ID" ]]; then
+    docker_sudo image tag "$PREVIOUS_IMAGE_ID" "$IMAGE_NAME"
+  fi
+  die "Migration failed before web and worker cutover"
+fi
+if [[ -n "$PREVIOUS_IMAGE_ID" && "$(docker_sudo image inspect --format '{{index .Config.Labels "org.flow-ai-engine.worker-layout"}}' "$PREVIOUS_IMAGE_ID")" != split ]]; then
+  # An older combined process must release its leases before a file-producing worker starts.
+  compose stop "$APP_SERVICE"
+fi
+if ! compose up -d --no-deps --force-recreate worker "$APP_SERVICE" || ! wait_for_app_health; then
   printf 'New app image did not become healthy within %s seconds.\n' "$HEALTH_TIMEOUT_SECONDS" >&2
   if [[ -n "$PREVIOUS_IMAGE_ID" ]]; then
     printf 'Restoring previous app image %s.\n' "$PREVIOUS_IMAGE_ID" >&2
-    docker_sudo image tag "$PREVIOUS_IMAGE_ID" "$IMAGE_NAME"
-    IMAGE_ID="$PREVIOUS_IMAGE_ID"
-    compose up -d --no-deps --force-recreate "$APP_SERVICE"
-    wait_for_app_health || die "Automatic rollback did not become healthy; previous image tag: $ROLLBACK_TAG"
+    restore_previous
   fi
   die "App deployment failed health verification"
 fi
@@ -251,10 +292,7 @@ fi
 verify_runtime_identity || {
   printf 'Runtime build identity verification failed.\n' >&2
   if [[ -n "$PREVIOUS_IMAGE_ID" ]]; then
-    docker_sudo image tag "$PREVIOUS_IMAGE_ID" "$IMAGE_NAME"
-    IMAGE_ID="$PREVIOUS_IMAGE_ID"
-    compose up -d --no-deps --force-recreate "$APP_SERVICE"
-    wait_for_app_health || die "Automatic rollback did not become healthy; previous image tag: $ROLLBACK_TAG"
+    restore_previous
   fi
   die "Runtime identity mismatch"
 }
@@ -266,4 +304,4 @@ MYSQL_AFTER_STARTED="$(docker_sudo inspect --format '{{.State.StartedAt}}' "$MYS
 
 printf 'Deployment verified: service=%s imageId=%s release=%s mysqlContainerUnchanged=true\n' \
   "$APP_SERVICE" "$IMAGE_ID" "$RELEASE_TAG"
-bash "$SCRIPT_DIR/retain-app-images.sh"
+bash "$SCRIPT_DIR/retain-app-images.sh" "$PREVIOUS_IMAGE_ID"

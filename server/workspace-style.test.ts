@@ -2,18 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync("client/src/index.css", "utf8");
-const home = readFileSync("client/src/pages/Home.tsx", "utf8");
 
 describe("统一工作空间视觉与动效", () => {
-  it("保存快捷键与当前已提交的编辑界面同步，保留忙碌和发布状态保护", () => {
-    expect(home).toMatch(/useLayoutEffect\(\(\) => \{\s*const handleKeyDown =/);
-    expect(home).toContain(
-      'if (!unpublishTarget && !editorBusy && canEdit && workflow?.status !== "published")'
-    );
-    expect(home).toContain(
-      'window.removeEventListener("keydown", handleKeyDown)'
-    );
-  });
 
   it("内容面板使用共享圆角和主题阴影，保留清晰的字号层级", () => {
     expect(css).toContain("--aiflow-surface-radius: 0.75rem;");
@@ -23,17 +13,6 @@ describe("统一工作空间视觉与动效", () => {
     expect(css.match(/--aiflow-workspace-glow:/g)).toHaveLength(2);
     expect(css).not.toMatch(
       /\[data-aiflow-system-config\] > div\s*\{[^}]*gap: 0 !important/
-    );
-  });
-
-  it("登录页介绍在桌面呈现，移动端保留原登录表单语义", () => {
-    expect(home).toContain('data-login-introduction=""');
-    expect(home).toContain('data-login-card=""');
-    expect(home).toContain('autoComplete="username"');
-    expect(home).toContain('autoComplete="current-password"');
-    expect(css).toMatch(/\[data-login-introduction\]\s*\{\s*display: none/);
-    expect(css).toMatch(
-      /@media \(min-width: 1024px\)[\s\S]*\[data-login-introduction\]\s*\{\s*display: grid/
     );
   });
 

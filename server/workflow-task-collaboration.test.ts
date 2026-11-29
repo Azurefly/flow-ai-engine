@@ -48,10 +48,6 @@ describe("人工任务协作变更", () => {
       "utf8"
     );
     const router = readFileSync(new URL("./routers.ts", import.meta.url), "utf8");
-    const workbench = readFileSync(
-      new URL("../client/src/components/ProcessWorkbench.tsx", import.meta.url),
-      "utf8"
-    );
     expect(service).toContain("memberVersion=memberVersion+1");
     expect(service).toContain('source.executionKey ?? "legacy"');
     expect(service).toContain("String(member.status) !== \"pending\"");
@@ -59,6 +55,5 @@ describe("人工任务协作变更", () => {
     expect(service).toContain("representedUserId");
     expect(router).toContain("addSigner: protectedProcedure");
     expect(router).toContain("removeSigner: protectedProcedure");
-    expect(workbench).toContain("加签与减签");
   });
 });

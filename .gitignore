@@ -132,24 +132,15 @@ allure-report/
 reports/
 /screenshots/
 /backups/
-/01-test/**/screenshots/
-/01-test/**/videos/
-/01-test/**/traces/
-/01-test/**/.auth/
+/01-test/
 /tests/**/reports/
 /tests/**/screenshots/
 /tests/**/videos/
 /tests/**/traces/
 /tests/**/.auth/
 /docs/screenshots/
-/01-test/018-测试报告/
-/01-test/remote-verify-screenshots/
-/01-test/014-自动化脚本/**/reports/
-/01-test/016-数据库测试/pg_sql_static_review_report_*.md
 
 # Historical database test references superseded by drizzle/ (keep locally)
-/01-test/016-数据库测试/aiflow_modules_SQL.md
-/01-test/016-数据库测试/database_init.sql
 
 # Superseded generated scaffold and bundle checker (keep locally)
 /template.json
@@ -157,8 +148,6 @@ reports/
 
 # Redundant empty placeholders (keep locally)
 /.gitkeep
-/01-test/014-自动化脚本/api_test/.gitkeep
-/01-test/014-自动化脚本/e2e/.gitkeep
 /drizzle/migrations/.gitkeep
 
 # Historical audit notes and generated reference inventories (keep locally)
