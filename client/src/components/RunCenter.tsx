@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { formatRunDuration } from "@shared/run-duration";
 import { runMonitorRefreshInterval } from "@shared/run-monitor-refresh";
 import { runStatusSummary } from "@shared/run-status-summary";
+import { workflowBusinessKeyMaxLength } from "@shared/workflow-business-key";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { trpc } from "@/lib/trpc";
@@ -120,6 +121,8 @@ export default function RunCenter({
   const [range, setRange] = useState<"all" | "24h" | "7d" | "30d">("all");
   const [triggeredByInput, setTriggeredByInput] = useState("");
   const [triggeredByQuery, setTriggeredByQuery] = useState("");
+  const [businessKeyInput, setBusinessKeyInput] = useState("");
+  const [businessKey, setBusinessKey] = useState("");
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
   const [historyNavigation, setHistoryNavigation] = useState<{
@@ -144,6 +147,10 @@ export default function RunCenter({
     );
     return () => window.clearTimeout(timeout);
   }, [triggeredByInput]);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setBusinessKey(businessKeyInput.trim()), 300);
+    return () => window.clearTimeout(timeout);
+  }, [businessKeyInput]);
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1024px)");
     const syncWithViewport = () => setAdvancedFiltersOpen(media.matches);
@@ -173,6 +180,7 @@ export default function RunCenter({
     status,
     range,
     triggeredByQuery,
+    businessKey,
   ]);
   const historyCursorStack =
     historyNavigation.filterKey === historyFilterKey
@@ -194,7 +202,7 @@ export default function RunCenter({
     ...metrics.data,
   });
   const runs = trpc.workflow.runHistoryPage.useQuery(
-    { ...filter, cursor: historyCursor, pageSize: 10 },
+    { ...filter, businessKey: businessKey || undefined, cursor: historyCursor, pageSize: 10 },
     {
       enabled: listEnabled,
       refetchInterval: query => (query.state.error ? false : refreshInterval),
@@ -284,7 +292,8 @@ export default function RunCenter({
     pauseRun.isPending ||
     resumeRun.isPending;
   const hasRunFilters = Boolean(
-    status || range !== "all" || triggeredByInput.trim() || triggeredByQuery
+    status || range !== "all" || triggeredByInput.trim() || triggeredByQuery ||
+    businessKeyInput.trim() || businessKey
   );
 
   if (!viewAllowed) return blockedContent ?? null;
@@ -654,6 +663,8 @@ export default function RunCenter({
               setRange("all");
               setTriggeredByInput("");
               setTriggeredByQuery("");
+              setBusinessKeyInput("");
+              setBusinessKey("");
             }}
           >
             清除筛选
@@ -833,6 +844,18 @@ export default function RunCenter({
             />
           )}
         </div>
+        <label className="aiflow-type-control flex items-center gap-2 border-b border-border px-4 py-2">
+          <span className="shrink-0">业务编号</span>
+          <Input
+            type="search"
+            aria-label="按业务编号精确查找"
+            className="min-w-0 max-w-xs"
+            placeholder="输入完整编号"
+            maxLength={workflowBusinessKeyMaxLength}
+            value={businessKeyInput}
+            onChange={event => setBusinessKeyInput(event.target.value)}
+          />
+        </label>
         <div>
           {workflowRuns.map((run: any) => (
             <button
@@ -860,6 +883,9 @@ export default function RunCenter({
                     run.username ||
                     `用户 ${run.triggeredByUserId ?? "—"}`}
                 </span>
+                {run.businessKey && (
+                  <span className="aiflow-type-body min-w-0 break-all">业务编号 {run.businessKey}</span>
+                )}
               </div>
             </button>
           ))}

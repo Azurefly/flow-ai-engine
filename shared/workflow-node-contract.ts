@@ -10,6 +10,7 @@ import { dataflowFilter, filterOperators } from "./dataflow-filter";
 import { dataflowReadLimit, maxDataflowReadRows } from "./dataflow-read-limit";
 import { assertTaskFormSchema } from "./task-form";
 import { nodeNumberDraftError, parseNodeNumberDraft } from "./node-number-input";
+import { readWorkflowBusinessKeyInput } from "./workflow-business-key";
 
 export type FlowType = "state" | "control" | "data";
 
@@ -575,6 +576,12 @@ export const FLOW_NODE_DEFINITIONS: Record<FlowNodeType, FlowNodeDefinition> = {
     flowTypes: ["state", "control", "data"],
     defaultConfig: { initialVariables: {} },
     fields: [
+      {
+        key: "businessKeyInput",
+        label: "业务编号输入字段",
+        help: "可选。填写启动输入的字段名，例如 alarmId。发起时将文本编号保存到实例，供工作台和运行中心精确查询。",
+        kind: "text",
+      },
       {
         key: "initialVariables",
         label: "初始变量",
@@ -2064,6 +2071,7 @@ export function validateNodeConfig(type: FlowNodeType, config: NodeConfig) {
         config.initialVariables,
         "开始节点的初始变量必须是 JSON 对象。"
       );
+      readWorkflowBusinessKeyInput(config.businessKeyInput);
       break;
     case "end": {
       const template = config.resultTemplate;

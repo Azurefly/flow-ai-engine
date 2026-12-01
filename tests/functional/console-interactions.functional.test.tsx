@@ -100,3 +100,47 @@ it("待办的流程类型、选中后的批量操作和每页条数均随真实�
   fireEvent.change(size, { target: { value: "20" } });
   await waitFor(() => expect(tasks).toHaveBeenLastCalledWith(expect.objectContaining({ view: "todo", limit: 20 })));
 });
+
+it("工作台按完整业务编号精确筛选，返回第一页并在实例导航中保留筛选", async () => {
+  window.history.replaceState({}, "", "#/runs");
+  const row = (workflowName: string, businessKey: string | null) => ({
+    id: "synthetic-instance",
+    workflowName,
+    flowType: "control",
+    businessKey,
+    status: "waiting",
+    canViewRun: true,
+  });
+  const instances = vi.fn(({ cursor, businessKey }) => businessKey
+    ? { items: [row("编号命中实例", businessKey)], nextCursor: null, hasMore: false }
+    : cursor
+      ? { items: [row("第二页合成实例", "123")], nextCursor: null, hasMore: false }
+      : { items: [row("既有无编号实例", null)], nextCursor: "next-page", hasMore: true });
+  const open = vi.fn();
+  renderConsole(<ProcessWorkbench accountId={23} onOpenRun={open} onClearTaskRoute={() => {}} onBackFromRun={() => {}}/>, {
+    "task.dashboard": () => ({ counts: { todo: 0, done: 0, initiated: 1, all: 2 }, recent: [] }),
+    "task.instancePage": instances,
+  });
+
+  fireEvent.change(await screen.findByRole("combobox", { name: "已启动流程视图" }), { target: { value: "all" } });
+  await screen.findAllByText("既有无编号实例");
+  const nextPage = screen.getByRole("button", { name: "下一页" }) as HTMLButtonElement;
+  await waitFor(() => expect(nextPage.disabled).toBe(false));
+  fireEvent.click(nextPage);
+  await screen.findAllByText("第二页合成实例");
+  expect(instances).toHaveBeenLastCalledWith(expect.objectContaining({ view: "all", cursor: "next-page" }));
+
+  const filter = screen.getByRole("textbox", { name: "按业务编号精确查找" });
+  fireEvent.change(filter, { target: { value: "00123" } });
+  await screen.findAllByText("编号命中实例");
+  expect(instances).toHaveBeenLastCalledWith(expect.objectContaining({ view: "all", businessKey: "00123" }));
+  expect(instances.mock.lastCall?.[0].cursor).toBeUndefined();
+  expect(instances.mock.lastCall?.[0].search).toBeUndefined();
+  expect(screen.getAllByText("00123", { exact: true })).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole("button", { name: "实例详情" })[0]);
+  expect(open).toHaveBeenCalledWith({ runId: "synthetic-instance" }, expect.objectContaining({ businessKey: "00123", view: "all" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "重置筛选" }));
+  expect((filter as HTMLInputElement).value).toBe("");
+  await screen.findAllByText("既有无编号实例");
+});

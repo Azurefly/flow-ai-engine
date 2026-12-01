@@ -1670,6 +1670,7 @@ export async function pageProcessInstances(
     view: "initiated" | "all";
     status?: string;
     search?: string;
+    businessKey?: string;
     createdAtFrom?: Date;
     createdAtBefore?: Date;
     limit?: number;
@@ -1697,6 +1698,11 @@ export async function pageProcessInstances(
   if (input.createdAtBefore) {
     clauses.push("r.createdAt<?");
     baseParams.push(input.createdAtBefore);
+  }
+  const businessKey = input.businessKey?.trim();
+  if (businessKey) {
+    clauses.push("CAST(r.businessKey AS BINARY)=CAST(? AS BINARY)");
+    baseParams.push(businessKey);
   }
   const search = input.search?.trim();
   if (search) {

@@ -42,6 +42,7 @@ import {
   getWorkbenchStatusOptions,
   WORKBENCH_STATUS_LABELS,
 } from "@shared/workbench-list-status";
+import { workflowBusinessKeyMaxLength } from "@shared/workflow-business-key";
 import {
   AlertTriangle,
   CalendarDays,
@@ -73,6 +74,7 @@ export type WorkbenchListSnapshot = {
   view: View;
   pageSize: number;
   search: string;
+  businessKey?: string;
   status: string;
   from: string;
   through: string;
@@ -160,6 +162,7 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
   const savedList = window.history.state?.aiflowWorkbenchList as WorkbenchListSnapshot | undefined;
   const initial = savedList?.accountId === accountId ? savedList : undefined;
   const [view, setView] = useState<View>(initial?.view ?? "board");
+  const forInstances = view === "initiated" || view === "all";
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [localTaskId, setLocalTaskId] = useState<string | null>(null);
   const selectedTaskId = routeRun ? null : routeTaskId ?? localTaskId;
@@ -205,6 +208,8 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
   const [batchComment, setBatchComment] = useState("");
   const [listSearch, setListSearch] = useState(initial?.search ?? "");
   const [debouncedListSearch, setDebouncedListSearch] = useState(listSearch);
+  const [listBusinessKey, setListBusinessKey] = useState(initial?.businessKey ?? "");
+  const [debouncedListBusinessKey, setDebouncedListBusinessKey] = useState(listBusinessKey);
   const [listStatus, setListStatus] = useState(initial?.status ?? "all");
   const [listFrom, setListFrom] = useState(initial?.from ?? "");
   const [listThrough, setListThrough] = useState(initial?.through ?? "");
@@ -217,12 +222,14 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
     null
   );
   useEffect(() => {
+    if (listSearch === debouncedListSearch && listBusinessKey === debouncedListBusinessKey) return;
     const timeout = window.setTimeout(() => {
       setDebouncedListSearch(listSearch);
+      setDebouncedListBusinessKey(listBusinessKey);
       setPageCursorStack([undefined]);
     }, 250);
     return () => window.clearTimeout(timeout);
-  }, [listSearch]);
+  }, [listSearch, listBusinessKey, debouncedListSearch, debouncedListBusinessKey]);
   const dashboard = trpc.task.dashboard.useQuery(undefined, {
     enabled: !routeRun,
     refetchInterval: 30_000,
@@ -267,8 +274,9 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
   const instances = trpc.task.instancePage.useQuery({
     ...listInput,
     view: view === "initiated" ? "initiated" : "all",
+    ...(debouncedListBusinessKey.trim() ? { businessKey: debouncedListBusinessKey.trim() } : {}),
   }, {
-    enabled: !routeRun && ["initiated", "all"].includes(view),
+    enabled: !routeRun && forInstances,
     refetchInterval: 30_000,
   });
   const taskPage = tasks.data;
@@ -288,6 +296,7 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
   );
   const hasListFilters =
     Boolean(listSearch.trim()) ||
+    (forInstances && Boolean(listBusinessKey.trim())) ||
     listStatus !== "all" ||
     Boolean(listFrom) ||
     Boolean(listThrough);
@@ -297,7 +306,8 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
   const emptyListHint = activeHasNextPage
     ? "本页暂无可见记录，可以继续下一页。"
     : hasListFilters ? "没有匹配记录，请调整筛选。" : "";
-  const searchPending = listSearch !== debouncedListSearch;
+  const searchPending = listSearch !== debouncedListSearch ||
+    (forInstances && listBusinessKey !== debouncedListBusinessKey);
   const pagingLoading =
     tasks.isFetching || instances.isFetching || searchPending;
   const calendar = trpc.task.calendar.useQuery(calendarInput, {
@@ -517,6 +527,8 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
     setPageCursorStack([undefined]);
     setListSearch("");
     setDebouncedListSearch("");
+    setListBusinessKey("");
+    setDebouncedListBusinessKey("");
     setListStatus("all");
     setListFrom("");
     setListThrough("");
@@ -781,7 +793,7 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
             )}
             {["todo", "done", "initiated", "all"].includes(view) && (
               <WorkbenchListFilters
-                forInstances={view === "initiated" || view === "all"}
+                forInstances={forInstances}
                 matchingCount={filteredListRows.length}
                 pageNumber={pageCursorStack.length}
                 pageSize={pageSize}
@@ -790,6 +802,7 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
                 searchPending={searchPending}
                 pagingLoading={pagingLoading}
                 search={listSearch}
+                businessKey={listBusinessKey}
                 status={listStatus}
                 from={listFrom}
                 through={listThrough}
@@ -803,6 +816,7 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
                   setListSearch(value);
                   setSelectedTaskIds([]);
                 }}
+                onBusinessKey={setListBusinessKey}
                 onStatus={value => {
                   setListStatus(value);
                   setPageCursorStack([undefined]);
@@ -866,7 +880,7 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
             )}
             {["initiated", "all"].includes(view) && (
               <InstanceList
-                key={`${view}:${listSearch}:${listStatus}:${listFrom}:${listThrough}:${pageSize}:${pageCursorStack.at(-1) ?? "first"}`}
+                key={`${view}:${listSearch}:${listBusinessKey}:${listStatus}:${listFrom}:${listThrough}:${pageSize}:${pageCursorStack.at(-1) ?? "first"}`}
                 instances={filteredListRows}
                 loading={
                   instances.isLoading ||
@@ -880,6 +894,7 @@ export default function ProcessWorkbench({ accountId, navigationControls, routeT
                   runReturn.rememberOpener(button);
                   onOpenRun({ runId }, {
                     accountId, view, pageSize, search: listSearch,
+                    businessKey: listBusinessKey,
                     status: listStatus, from: listFrom, through: listThrough,
                   });
                 }}
@@ -1186,12 +1201,14 @@ function WorkbenchListFilters({
   searchPending,
   pagingLoading,
   search,
+  businessKey,
   status,
   from,
   through,
   statusLabel,
   statusOptions,
   onSearch,
+  onBusinessKey,
   onStatus,
   onFrom,
   onThrough,
@@ -1209,12 +1226,14 @@ function WorkbenchListFilters({
   searchPending: boolean;
   pagingLoading: boolean;
   search: string;
+  businessKey: string;
   status: string;
   from: string;
   through: string;
   statusLabel: string;
   statusOptions: string[];
   onSearch: (value: string) => void;
+  onBusinessKey: (value: string) => void;
   onStatus: (value: string) => void;
   onFrom: (value: string) => void;
   onThrough: (value: string) => void;
@@ -1225,7 +1244,7 @@ function WorkbenchListFilters({
 }) {
   const dateRangeInvalid = Boolean(from && through && from > through);
   const hasFilters = Boolean(
-    search.trim() || status !== "all" || from || through
+    search.trim() || (forInstances && businessKey.trim()) || status !== "all" || from || through
   );
   const advancedFilterCount =
     Number(status !== "all") + Number(Boolean(from)) + Number(Boolean(through));
@@ -1237,16 +1256,31 @@ function WorkbenchListFilters({
       className="border-b border-border px-4 py-3"
     >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-        <label className={"aiflow-type-control col-span-2 grid min-w-0 gap-1 font-medium " + mutedToneClass + " sm:col-span-1"}>
-          <span>关键词</span>
-          <Input
-            value={search}
-            onChange={event => onSearch(event.target.value)}
-            placeholder={keywordHint}
-            aria-label={`搜索${keywordHint}`}
-            className="h-11 lg:h-9"
-          />
-        </label>
+        <div className={`col-span-2 grid gap-2 sm:col-span-1${forInstances ? " sm:grid-cols-2" : ""}`}>
+          <label className={filterLabelClass}>
+            <span>关键词</span>
+            <Input
+              value={search}
+              onChange={event => onSearch(event.target.value)}
+              placeholder={keywordHint}
+              aria-label={`搜索${keywordHint}`}
+              className="h-11 lg:h-9"
+            />
+          </label>
+          {forInstances && (
+            <label className={filterLabelClass}>
+              <span>业务编号</span>
+              <Input
+                value={businessKey}
+                onChange={event => onBusinessKey(event.target.value)}
+                maxLength={workflowBusinessKeyMaxLength}
+                placeholder="输入完整编号"
+                aria-label="按业务编号精确查找"
+                className="h-11 lg:h-9"
+              />
+            </label>
+          )}
+        </div>
         <details className="min-w-0">
           <summary
             aria-label={
@@ -1736,6 +1770,12 @@ function InstanceList({
                       {run.id.slice(0, 8)}
                     </dd>
                   </div>
+                  {run.businessKey && (
+                    <div className={summaryRowClass}>
+                      <dt className={summaryLabelClass}>业务编号</dt>
+                      <dd className={"min-w-0 break-all text-right font-mono " + mutedToneClass}>{run.businessKey}</dd>
+                    </div>
+                  )}
                   <div className={summaryRowClass}>
                     <dt className={summaryLabelClass}>
                       发起人
@@ -1803,6 +1843,11 @@ function InstanceList({
                   <code title={run.id} className={"aiflow-type-code mt-1 block truncate whitespace-nowrap " + mutedToneClass}>
                     {run.id.slice(0, 8)}
                   </code>
+                  {run.businessKey && (
+                    <p title={run.businessKey} className={"aiflow-type-meta mt-1 truncate " + mutedToneClass}>
+                      业务编号 <span className="font-mono">{run.businessKey}</span>
+                    </p>
+                  )}
                 </td>
                 <td
                   className={"aiflow-type-body min-w-0 break-words whitespace-normal px-3 py-3 align-top " + mutedToneClass}

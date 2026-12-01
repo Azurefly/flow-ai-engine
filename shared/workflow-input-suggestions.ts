@@ -1,4 +1,5 @@
 import { runInputRowsFromValue, type RunInputRow } from "./run-input-editor";
+import { isWorkflowBusinessKeyInput } from "./workflow-business-key";
 
 /** Input and start.initialVariables (vars) are separate namespaces. Never copy vars into input. */
 export function workflowInputSuggestions(definition: unknown): RunInputRow[] {
@@ -36,7 +37,14 @@ export function workflowInputSuggestions(definition: unknown): RunInputRow[] {
     "nodes" in definition &&
     Array.isArray(definition.nodes)
   )
-    definition.nodes.forEach(node => walk(node.config));
+    definition.nodes.forEach(node => {
+      walk(node.config);
+      const configured = node.type === "start" ? node.config?.businessKeyInput : undefined;
+      if (typeof configured === "string") {
+        const field = configured.trim();
+        if (isWorkflowBusinessKeyInput(field) && !(field in values)) values[field] = "";
+      }
+    });
   return runInputRowsFromValue(values);
 }
 

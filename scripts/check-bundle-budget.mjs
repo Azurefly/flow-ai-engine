@@ -72,7 +72,8 @@ const maxChunkBytes = 450 * 1024;
 // UDF approval, multi-row samples and structured filter/formula controls: 1717.80 / 535.55 KiB.
 // The on-demand workflow scenario editor and review evidence bring the set to 1720.40 KiB.
 // Linked child-run evidence in the scenario report measures 1721.36 KiB raw.
-const maxTotalBytes = 1_722 * 1024;
+// Business-number configuration and exact lookup measure 1722.39 KiB raw.
+const maxTotalBytes = 1_723 * 1024;
 // A separate on-demand conversion dialog moves 3.5 kB off the initial canvas path.
 // Workflow diagnostics, receiver selection and column suggestions measure 538.19 KiB.
 // With workflow scenario editing and review evidence the compressed set is 545.51 KiB.

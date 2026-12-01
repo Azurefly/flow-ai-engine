@@ -108,6 +108,26 @@ describe("instance state scopes", () => {
     expect(mocks.query.mock.calls[2][0]).toContain("initiator.username");
     expect(mocks.query.mock.calls[2][1]).toEqual([7, 7, "waiting", "waiting", "ac12fe90", "ac12fe90%", 200]);
   });
+  it("binds the exact business key independently of search and keeps row authorization", async () => {
+    mocks.query.mockResolvedValue([
+      [
+        { ...row, businessKey: "00123" },
+        { ...row, id: "run-2", workflowId: "workflow-2", businessKey: "00123" },
+      ],
+    ]);
+    mocks.permission.mockImplementation(async (_user, workflowId) => workflowId === "workflow-1");
+
+    const page = await pageProcessInstances(
+      { id: 7, role: "user" },
+      { view: "initiated", search: "报警", businessKey: " 00123 " }
+    );
+
+    const [sql, parameters] = mocks.query.mock.calls[0];
+    expect(sql).toContain("r.triggeredByUserId=? AND CAST(r.businessKey AS BINARY)=CAST(? AS BINARY) AND LOCATE(");
+    expect(parameters).toEqual([7, 7, "00123", "报警", 200]);
+    expect(page.items).toMatchObject([{ id: "run-1", businessKey: "00123", canViewRun: true }]);
+    expect(page.hasMore).toBe(false);
+  });
   it("takes business labels from the latest matching immutable transition, only for state runs", () => {
     expect(businessStateJoinSql).toContain("r.flowType='state'");
     expect(businessStateJoinSql).toContain("MAX(latest.sequenceNo)");

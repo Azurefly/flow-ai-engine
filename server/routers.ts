@@ -12,6 +12,7 @@ import { cancelDataflowRun } from "./dataflow-run-control";
 import { authorizationAuditPageInput } from "./authorization-audit-pagination";
 import { workflowConfigurationToken } from "./workflow-creation-request";
 import { workflowScenarioSaveSchema, workflowScenarioStartSchema } from "../shared/workflow-scenario";
+import { workflowBusinessKeyMaxLength } from "../shared/workflow-business-key";
 import { resourceRequestKeyPattern } from "../shared/resource-creation";
 import { getWorkflowPublicationAccess } from "./workflow-publication-access";
 import {
@@ -1296,6 +1297,7 @@ export const appRouter = router({
           view: z.enum(["initiated", "all"]),
           status: z.string().trim().min(1).max(120).optional(),
           search: z.string().trim().max(200).optional(),
+          businessKey: z.string().trim().min(1).max(workflowBusinessKeyMaxLength).optional(),
           createdAtFrom: z.coerce.date().optional(),
           createdAtBefore: z.coerce.date().optional(),
           limit: z.number().int().min(1).max(100).default(50),
@@ -2248,6 +2250,7 @@ export const appRouter = router({
           triggeredByUserId: z.number().int().positive().optional(),
           triggeredByQuery: z.string().trim().min(1).max(80).optional(),
           searchQuery: z.string().trim().min(1).max(100).optional(),
+          businessKey: z.string().trim().min(1).max(workflowBusinessKeyMaxLength).optional(),
           cursor: z.string().min(1).max(512).optional(),
           pageSize: z.number().int().min(1).max(50).default(25),
         })

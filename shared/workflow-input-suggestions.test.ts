@@ -43,6 +43,14 @@ it("保留嵌套结构并拒绝原型路径", () => {
     })
   ).toEqual([{ key: "user", kind: "json", value: '{"name":"","email":""}' }]);
 });
+it("开始节点的业务编号字段可直接补入启动输入", () => {
+  expect(workflowInputSuggestions({
+    nodes: [
+      { type: "start", config: { businessKeyInput: "  报警编号 " } },
+      { type: "end", config: { businessKeyInput: "ignored" } },
+    ],
+  })).toEqual([{ key: "报警编号", kind: "text", value: "" }]);
+});
 it("补充字段时不覆盖用户已有值和正在编辑的行", () => {
   const rows = [
     { key: "owner", kind: "text" as const, value: "001" },

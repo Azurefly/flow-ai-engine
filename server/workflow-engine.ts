@@ -71,6 +71,7 @@ import {
   resolveStateDisplayName,
 } from "../shared/workflow-node-contract";
 import { resolveWorkflowExecutionSource } from "../shared/workflow-execution-source";
+import { resolveWorkflowBusinessKey } from "../shared/workflow-business-key";
 import { assertRunPreflightRevision } from "./workflow-run-revision";
 import { getWorkflowAccess } from "./iam-service";
 import {
@@ -1509,6 +1510,18 @@ export async function submitWorkflowRun(input: {
     };
   }
 
+  const workflowInput = input.workflowInput ?? {};
+  let businessKey: string | null;
+  try {
+    const start = executableDefinition.nodes.find(node => node.type === "start");
+    businessKey = resolveWorkflowBusinessKey(start?.config.businessKeyInput, workflowInput);
+  } catch (cause) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: cause instanceof Error ? cause.message : "业务编号输入无效。",
+      cause,
+    });
+  }
   assertDurableAdmission(executableDefinition);
   const runId = randomUUID();
   const jobId = randomUUID();
@@ -1519,7 +1532,7 @@ export async function submitWorkflowRun(input: {
     authorizedAt: new Date().toISOString(),
     ...(input.scenario ? { scenario: true, scenarioProjectId: input.scenario.projectId } : {}),
   };
-  const checkpoint = initialWorkflowCheckpoint(runId, executableDefinition, input.workflowInput ?? {}, input.triggeredBy.id, input.requestId ?? currentRequestId() ?? null);
+  const checkpoint = initialWorkflowCheckpoint(runId, executableDefinition, workflowInput, input.triggeredBy.id, input.requestId ?? currentRequestId() ?? null);
   const context = checkpoint.context;
   const connection = await db().getConnection();
   try {
@@ -1575,7 +1588,7 @@ export async function submitWorkflowRun(input: {
       }
     }
     await connection.query(
-      "INSERT INTO workflow_run (id,workflowId,ownerUserId,triggeredByUserId,flowType,triggerType,status,definitionSnapshotJson,inputJson,contextJson,authorizationSnapshotJson,executionPlanJson,executionPlanHash,executionSource,definitionVersion,requestId) VALUES (?,?,?,?,?,?,'queued',?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO workflow_run (id,workflowId,ownerUserId,triggeredByUserId,flowType,triggerType,status,businessKey,definitionSnapshotJson,inputJson,contextJson,authorizationSnapshotJson,executionPlanJson,executionPlanHash,executionSource,definitionVersion,requestId) VALUES (?,?,?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?)",
       [
         runId,
         input.workflowId,
@@ -1583,8 +1596,9 @@ export async function submitWorkflowRun(input: {
         input.triggeredBy.id,
         workflow.flowType,
         "manual",
+        businessKey,
         JSON.stringify(executableDefinition),
-        JSON.stringify(input.workflowInput ?? {}),
+        JSON.stringify(workflowInput),
         JSON.stringify(context),
         JSON.stringify(authorizationSnapshot),
         JSON.stringify(executablePlan),
@@ -4603,6 +4617,7 @@ export async function listWorkflowRunHistoryPage(
     cursor?: string;
     pageSize?: number;
     searchQuery?: string;
+    businessKey?: string;
   } = {}
 ) {
   const pageSize = Math.min(
@@ -4612,11 +4627,13 @@ export async function listWorkflowRunHistoryPage(
   const cursor = filters.cursor
     ? decodeWorkflowRunHistoryCursor(filters.cursor)
     : null;
+  const businessKey = filters.businessKey?.trim();
   const [rows] = await db().query<mysql.RowDataPacket[]>(
-    `SELECT r.id,r.workflowId,r.triggeredByUserId,r.triggerType,r.status,r.startedAt,r.finishedAt,r.durationMs,r.createdAt,u.username,u.name AS triggeredByName
+    `SELECT r.id,r.workflowId,r.triggeredByUserId,r.triggerType,r.status,r.businessKey,r.startedAt,r.finishedAt,r.durationMs,r.createdAt,u.username,u.name AS triggeredByName
        FROM workflow_run r LEFT JOIN users u ON u.id=r.triggeredByUserId
       WHERE r.workflowId=? AND (? IS NULL OR r.status=?) AND (? IS NULL OR r.createdAt>=?) AND (? IS NULL OR r.createdAt<=?) AND (? IS NULL OR r.triggeredByUserId=?) AND (? IS NULL OR LOCATE(?,COALESCE(u.name,''))>0 OR LOCATE(?,COALESCE(u.username,''))>0)
         AND (? IS NULL OR LOCATE(?,r.id)>0 OR LOCATE(?,r.status)>0 OR LOCATE(?,COALESCE(u.name,''))>0 OR LOCATE(?,COALESCE(u.username,''))>0)
+        ${businessKey ? "AND r.businessKey=? AND CAST(r.businessKey AS BINARY)=CAST(? AS BINARY)" : ""}
         AND (? IS NULL OR r.createdAt<? OR (r.createdAt=? AND r.id<?))
       ORDER BY r.createdAt DESC,r.id DESC LIMIT ?`,
     [
@@ -4637,6 +4654,7 @@ export async function listWorkflowRunHistoryPage(
       filters.searchQuery?.trim() || null,
       filters.searchQuery?.trim() || null,
       filters.searchQuery?.trim() || null,
+      ...(businessKey ? [businessKey, businessKey] : []),
       cursor?.createdAt ?? null,
       cursor?.createdAt ?? null,
       cursor?.createdAt ?? null,

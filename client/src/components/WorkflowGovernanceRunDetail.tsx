@@ -155,6 +155,9 @@ export function RunDetailSummary({ run }: { run: RunRecord }) {
         label="开始时间"
         value={formatTime(run.startedAt ?? run.createdAt)}
       />
+      {typeof run.businessKey === "string" && run.businessKey && (
+        <Summary label="业务编号" value={run.businessKey} />
+      )}
       {run.flowType === "state" && (
         <Summary
           label="当前业务状态"
