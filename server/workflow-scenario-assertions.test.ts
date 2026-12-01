@@ -35,6 +35,39 @@ describe("业务场景断言", () => {
     expect(results.every(result => result.passed)).toBe(true);
   });
 
+  it("业务返回值按路径和类型比较，区分缺失、显式空值与复合内容", () => {
+    const checks = [
+      { kind: "outputEquals", path: "receipt.resolution", expected: "误报关闭" },
+      { kind: "outputEquals", path: "receipt.externalId", expected: "001" },
+      { kind: "outputEquals", path: "receipt.externalId", expected: 1 },
+      { kind: "outputEquals", path: "receipt.reason", expected: null },
+      { kind: "outputEquals", path: "receipt.missing", expected: null },
+      { kind: "outputEquals", path: "receipt", expected: null },
+      { kind: "outputEquals", path: "receipt.toString", expected: null },
+    ] as const;
+    const output = { receipt: { resolution: "已关闭", externalId: "001", reason: null } };
+    const results = evaluateWorkflowScenario([...checks], { ...facts, output });
+    expect(results.map(item => [item.passed, item.actual])).toEqual([
+      [false, "已关闭"], [true, "001"], [false, "001"], [true, null],
+      [false, "结果字段不存在"], [false, "结果字段不是可比较的单值"], [false, "结果字段不存在"],
+    ]);
+    expect(evaluateWorkflowScenario([checks[1]], { ...facts, status: "failed", output })[0].passed).toBe(false);
+  });
+
+  it("只累计目标办理节点已经完成的指定动作", () => {
+    const checks = [
+      { kind: "taskOutcome", nodeId: "review", outcome: "falseAlarm", count: 1 },
+      { kind: "taskOutcome", nodeId: "review", outcome: "rejected", count: 0 },
+    ] as const;
+    const tasks = [
+      { ...facts.tasks[0], outcome: "falseAlarm" },
+      { ...facts.tasks[1], outcome: "falseAlarm" },
+      { ...facts.tasks[1], id: "other", nodeId: "otherReview", outcome: "falseAlarm" },
+    ];
+    expect(evaluateWorkflowScenario([...checks], { ...facts, tasks }).map(item => [item.passed, item.actual]))
+      .toEqual([[true, 1], [true, 0]]);
+  });
+
   it("数据断言使用实际输出和严格字段值，并拒绝不完整的过滤结果", () => {
     const assertions = [
       { kind: "dataRowCount", where: { region: "华东", total: 25 }, count: 1 } as const,

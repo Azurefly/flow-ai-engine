@@ -246,7 +246,7 @@ export async function readWorkflowScenarioFacts(
           ]
         )
       : await getSharedPool().query<mysql.RowDataPacket[]>(
-          `SELECT r.status FROM workflow_run r JOIN workflow w ON w.id=r.workflowId
+          `SELECT r.status, r.finalOutputJson FROM workflow_run r JOIN workflow w ON w.id=r.workflowId
        WHERE r.id=? AND w.projectId=? AND r.workflowId=? AND r.flowType=? AND r.definitionVersion=?
          AND JSON_CONTAINS(r.authorizationSnapshotJson,'true','$.scenario') LIMIT 1`,
           [
@@ -275,18 +275,24 @@ export async function readWorkflowScenarioFacts(
     return { ...facts, ...(await readTerminalRows(input.runId, artifactIds)) };
   }
   const [tasks] = await getSharedPool().query<mysql.RowDataPacket[]>(
-    `SELECT id,nodeId,COALESCE(assignedUserId,claimedByUserId) AS userId,status
+    `SELECT id,nodeId,COALESCE(assignedUserId,claimedByUserId) AS userId,status,
+       CASE WHEN JSON_TYPE(JSON_EXTRACT(resultJson,'$.outcome'))='STRING'
+         THEN JSON_UNQUOTE(JSON_EXTRACT(resultJson,'$.outcome')) END AS outcome,
+       CASE WHEN JSON_TYPE(JSON_EXTRACT(resultJson,'$.decision'))='STRING'
+         THEN JSON_UNQUOTE(JSON_EXTRACT(resultJson,'$.decision')) END AS decision
      FROM workflow_task WHERE runId=? ORDER BY createdAt,id`,
     [input.runId]
   );
   return {
     status,
     ...nodeFacts,
+    output: (parseJson(result.finalOutputJson, null) as { result?: unknown } | null)?.result,
     tasks: tasks.map(task => ({
       id: String(task.id),
       nodeId: String(task.nodeId),
       userId: task.userId == null ? null : Number(task.userId),
       status: String(task.status),
+      outcome: task.outcome || task.decision || undefined,
     })),
     rows: [],
   };

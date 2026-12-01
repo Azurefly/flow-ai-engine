@@ -1701,8 +1701,8 @@ export const appRouter = router({
       .input(z.object({ workflowId: z.string().min(8).max(64), input: z.record(z.string(), z.unknown()).optional(), mode: z.enum(["formal", "test"]) }))
       .mutation(async ({ ctx, input }) => (await import("./workflow-run-readiness")).inspectWorkflowRunReadiness(ctx.user, input)),
     scenarioList: protectedProcedure
-      .input(z.object({ workflowId: z.string().min(8).max(64) }))
-      .query(async ({ ctx, input }) => (await import("./workflow-scenario-service")).listWorkflowScenarios(ctx.user, input.workflowId)),
+      .input(z.object({ workflowId: z.string().min(8).max(64), definitionVersion: z.number().int().positive().optional() }))
+      .query(async ({ ctx, input }) => (await import("./workflow-scenario-service")).listWorkflowScenarios(ctx.user, input.workflowId, input.definitionVersion)),
     scenarioSave: protectedProcedure
       .input(workflowScenarioSaveSchema)
       .mutation(async ({ ctx, input }) => (await import("./workflow-scenario-service")).saveWorkflowScenario(ctx.user, input)),

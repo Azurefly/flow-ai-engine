@@ -229,6 +229,74 @@ describe("发布前业务场景真实数据库与 Worker", () => {
     }
   }, 30_000);
 
+  it("审核先按流程版本检索最新场景证据，并在首次列表读取时结算已完成的试跑", async () => {
+    const workflow = await create("control", controlDefinition(1));
+    const assertions: WorkflowScenarioAssertion[] = [{ kind: "runStatus", status: "success" }];
+    const scenario = await save(workflow.id, "修改前的金额场景", { amount: 10 }, assertions);
+    const older = await start(workflow.id, workflow.definitionVersion, scenario);
+    expect((await settleWorkflowCommand(pool, { ...older, status: "queued" })).status).toBe("success");
+
+    const revised = await owner.workflow.scenarioSave({
+      workflowId: workflow.id, scenarioId: scenario.id, expectedRevision: scenario.revision,
+      name: "修改后的金额场景", input: { amount: 30 }, assertions,
+    });
+    const second = await save(workflow.id, "同版第二个场景", { amount: 1 }, assertions);
+    const changed = await owner.workflow.update({
+      id: workflow.id, definition: controlDefinition(20), expectedDefinitionVersion: workflow.definitionVersion,
+    });
+    const secondRun = await start(workflow.id, changed.definitionVersion, second);
+    expect((await settleWorkflowCommand(pool, { ...secondRun, status: "queued" })).status).toBe("success");
+
+    // Seed dense history while keeping the meaningful old and second-scenario runs real.
+    const laterIds = Array.from({ length: 51 }, () => randomUUID()).sort();
+    const rows = laterIds.map(id => [
+      id, scenario.id, revised.revision, workflow.id, "control", changed.definitionVersion, "修改后的金额场景",
+      "{}", JSON.stringify(assertions), users[0].id, JSON.stringify({
+        status: "failed", runStatus: null, assertions: [], error: "验收夹具",
+      }),
+    ]);
+    const valueRows = rows.map(() => "(?,?,?,?,?,?,?,?,?,?,?,DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 1 SECOND))");
+    await pool.query(
+      `INSERT INTO workflow_test_scenario_run
+       (id,scenarioId,scenarioRevision,workflowId,flowType,definitionVersion,scenarioName,inputJson,assertionsJson,requestedByUserId,resultJson,createdAt)
+       VALUES ${valueRows.join(",")}`,
+      rows.flat()
+    );
+
+    const reviewer = caller(users[3]);
+    const recent = await reviewer.workflow.scenarioList({ workflowId: workflow.id });
+    expect(recent.runs).toHaveLength(50);
+    expect(recent.runs.every(run => run.definitionVersion === changed.definitionVersion && run.scenarioId === scenario.id)).toBe(true);
+    const [[before]] = await pool.query<mysql.RowDataPacket[]>(
+      "SELECT resultJson FROM workflow_test_scenario_run WHERE id=?", [older.id]
+    );
+    expect(before.resultJson).toBeNull();
+
+    const oldVersion = await reviewer.workflow.scenarioList({
+      workflowId: workflow.id, definitionVersion: workflow.definitionVersion,
+    });
+    expect(oldVersion.scenarios.find(item => item.id === scenario.id)).toMatchObject({ revision: 2 });
+    expect(oldVersion.runs).toEqual([expect.objectContaining({
+      id: older.id, scenarioName: "修改前的金额场景", scenarioRevision: 1,
+      definitionVersion: workflow.definitionVersion, status: "passed", runStatus: "success",
+    })]);
+    const [[after]] = await pool.query<mysql.RowDataPacket[]>(
+      "SELECT resultJson FROM workflow_test_scenario_run WHERE id=?", [older.id]
+    );
+    expect(JSON.parse(after.resultJson)).toMatchObject({ status: "passed", runStatus: "success" });
+
+    const newVersion = await reviewer.workflow.scenarioList({
+      workflowId: workflow.id, definitionVersion: changed.definitionVersion,
+    });
+    expect(newVersion.runs).toEqual([
+      expect.objectContaining({ id: laterIds.at(-1), scenarioId: scenario.id, scenarioRevision: 2, status: "failed" }),
+      expect.objectContaining({ id: secondRun.id, scenarioId: second.id, status: "passed", runStatus: "success" }),
+    ]);
+    expect(newVersion.runs.every(run => run.definitionVersion === changed.definitionVersion)).toBe(true);
+    await expect(report(workflow.id, older.id))
+      .resolves.toMatchObject({ scenarioRevision: 1, assertions: [{ passed: true, actual: "success" }] });
+  }, 30_000);
+
   it("状态流报告核对正确接收人、撤回后的旧任务和重新提交终态", async () => {
     const workflow = await create("state", createParticipantStateExample());
     const scenario = await save(workflow.id, "撤回后换人", {}, [
@@ -239,6 +307,12 @@ describe("发布前业务场景真实数据库与 Worker", () => {
     ]);
     const run = await start(workflow.id, workflow.definitionVersion, scenario);
     expect((await settleWorkflowCommand(pool, { ...run, status: "queued" })).status).toBe("waiting");
+    const waitingList = await caller(users[3]).workflow.scenarioList({
+      workflowId: workflow.id, definitionVersion: workflow.definitionVersion,
+    });
+    expect(waitingList.runs).toEqual([expect.objectContaining({
+      id: run.id, status: "pending", runStatus: "waiting",
+    })]);
     expect(await report(workflow.id, run.id)).toMatchObject({ status: "pending", runStatus: "waiting", assertions: [] });
     const findTask = async (nodeId: string, userId: number) => {
       const [rows] = await pool.execute<mysql.RowDataPacket[]>(
@@ -285,7 +359,16 @@ describe("发布前业务场景真实数据库与 Worker", () => {
       { kind: "dataRowCount", where: { region: "华南", total: 45 }, count: 1 },
     ]);
     const successfulRun = await start(workflow.id, workflow.definitionVersion, scenario);
-    const result = await finishDataRun(workflow.id, successfulRun);
+    await vi.waitFor(async () => {
+      await runDataflowJobOnce(successfulRun.runId);
+      const list = await caller(users[3]).workflow.scenarioList({
+        workflowId: workflow.id, definitionVersion: workflow.definitionVersion,
+      });
+      expect(list.runs).toEqual([expect.objectContaining({
+        id: successfulRun.id, status: "passed", runStatus: "success",
+      })]);
+    }, { timeout: 10_000, interval: 50 });
+    const result = await report(workflow.id, successfulRun.id);
     expect(result).toMatchObject({ status: "passed", runStatus: "success" });
     expect(result.assertions.map(assertion => assertion.actual)).toEqual(["success", 2, 1, 1]);
 

@@ -21,6 +21,7 @@ import {
   startWorkflowScenarioRun,
   workflowScenarioProjectEnabled,
 } from "./workflow-scenario-execution";
+import { scenarioDataflowSource } from "./workflow-scenario-policy";
 import { getWorkflow } from "./workflow-service";
 
 type SaveInput = z.infer<typeof workflowScenarioSaveSchema>;
@@ -52,6 +53,7 @@ type AttemptRow = mysql.RowDataPacket & {
   runId: string | null;
   resultJson: string | null;
   createdAt: Date;
+  liveRunStatus?: string | null;
 };
 
 type Workflow = NonNullable<Awaited<ReturnType<typeof getWorkflow>>>;
@@ -74,17 +76,21 @@ function requireTestingProject(workflow: Workflow) {
 }
 
 function assertApplicable(workflow: Workflow, assertions: WorkflowScenarioAssertion[]) {
-  const nodeIds = new Set(workflow.definition.nodes.map(node => node.id));
+  const nodes = new Map(workflow.definition.nodes.map(node => [node.id, node]));
   for (const assertion of assertions) {
-    if ((assertion.kind === "taskCount" && workflow.flowType === "data") ||
+    if (((assertion.kind === "taskCount" || assertion.kind === "taskOutcome" || assertion.kind === "outputEquals") &&
+         workflow.flowType === "data") ||
         (assertion.kind === "dataRowCount" && workflow.flowType !== "data")) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "该断言与当前流程类型不匹配。" });
     }
-    if ("nodeId" in assertion && !nodeIds.has(assertion.nodeId)) {
+    if ("nodeId" in assertion && !nodes.has(assertion.nodeId)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "断言引用的节点已经不存在，请重新选择节点。",
       });
+    }
+    if (assertion.kind === "taskOutcome" && nodes.get(assertion.nodeId)?.type !== "operate") {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "办理动作断言需要选择办理节点。" });
     }
   }
 }
@@ -103,7 +109,11 @@ function readResult(value: string | null): StoredResult | null {
   return value ? JSON.parse(value) as StoredResult : null;
 }
 
-function presentAttempt(row: AttemptRow) {
+function presentAttempt(
+  row: AttemptRow,
+  result = readResult(row.resultJson),
+  runStatus = result?.runStatus ?? row.liveRunStatus ?? null
+) {
   return {
     id: row.id,
     scenarioId: row.scenarioId,
@@ -111,30 +121,75 @@ function presentAttempt(row: AttemptRow) {
     scenarioRevision: row.scenarioRevision,
     definitionVersion: row.definitionVersion,
     runId: row.runId,
-    status: readResult(row.resultJson)?.status ?? "pending" as const,
+    status: result?.status ?? "pending" as const,
+    runStatus,
     createdAt: row.createdAt,
   };
 }
 
-export async function listWorkflowScenarios(user: ProjectUser, workflowId: string) {
+async function readReviewAttempts(workflow: Workflow, definitionVersion: number, canReadDataStatus: boolean) {
+  const [rows] = await getSharedPool().query<AttemptRow[]>(
+    `WITH ranked AS (
+       SELECT id, ROW_NUMBER() OVER (
+         PARTITION BY scenarioId ORDER BY scenarioRevision DESC,createdAt DESC,id DESC
+       ) AS rowOrder
+       FROM workflow_test_scenario_run WHERE workflowId=? AND definitionVersion=?
+     )
+     SELECT a.id,a.scenarioId,a.scenarioName,a.scenarioRevision,a.definitionVersion,a.runId,
+            a.createdAt,a.resultJson,a.flowType,a.assertionsJson,
+            COALESCE(r.status,d.status) AS liveRunStatus
+     FROM ranked
+     JOIN workflow_test_scenario_run a ON a.id=ranked.id
+     LEFT JOIN workflow_run r ON a.flowType<>'data' AND a.resultJson IS NULL AND r.id=a.runId
+       AND r.workflowId=a.workflowId AND r.definitionVersion=a.definitionVersion AND r.flowType=a.flowType
+       AND JSON_CONTAINS(r.authorizationSnapshotJson,'true','$.scenario')
+     LEFT JOIN dataflow_run d ON ? AND a.flowType='data' AND a.resultJson IS NULL AND d.id=a.runId
+       AND d.projectId=? AND d.workflowId=a.workflowId AND d.definitionVersion=a.definitionVersion
+       AND d.executionSource=?
+     WHERE ranked.rowOrder=1
+     ORDER BY a.createdAt DESC,a.id DESC LIMIT 50`,
+    [workflow.id, definitionVersion, canReadDataStatus, workflow.projectId, scenarioDataflowSource]
+  );
+  return rows;
+}
+
+export async function listWorkflowScenarios(user: ProjectUser, workflowId: string, definitionVersion?: number) {
   const workflow = await requireVisibleWorkflow(user, workflowId);
   const enabled = Boolean(workflow.projectId && workflowScenarioProjectEnabled(workflow.projectId));
   const db = getSharedPool();
-  const [access, [scenarios], [runs]] = await Promise.all([
+  const projectAccess = workflow.flowType === "data" && workflow.projectId
+    ? getProjectAccess(user, workflow.projectId, { includeArchived: true })
+    : Promise.resolve(undefined);
+  const [access, [scenarios], project, runs] = await Promise.all([
     getWorkflowAccess(user, workflowId),
     db.query<ScenarioRow[]>(
       "SELECT id,name,revision,inputJson,assertionsJson FROM workflow_test_scenario WHERE workflowId=? ORDER BY updatedAt DESC,id DESC LIMIT 50",
       [workflowId]
     ),
-    db.query<AttemptRow[]>(
-      "SELECT id,scenarioId,scenarioName,scenarioRevision,definitionVersion,runId,createdAt,resultJson FROM workflow_test_scenario_run WHERE workflowId=? ORDER BY createdAt DESC,id DESC LIMIT 50",
-      [workflowId]
-    ),
+    projectAccess,
+    definitionVersion === undefined
+      ? db.query<AttemptRow[]>(
+          "SELECT id,scenarioId,scenarioName,scenarioRevision,definitionVersion,runId,createdAt,resultJson FROM workflow_test_scenario_run WHERE workflowId=? ORDER BY createdAt DESC,id DESC LIMIT 50",
+          [workflowId]
+        ).then(([rows]) => rows)
+      : projectAccess.then(project =>
+          readReviewAttempts(workflow, definitionVersion, project?.permissions.has("project:view") ?? false)
+        ),
   ]);
+  const evidence = runs.map(run => presentAttempt(run));
+  // Read only terminal attempts with no saved evidence, with bounded concurrent reads.
+  const unresolved = runs.flatMap((run, index) =>
+    !run.resultJson && scenarioTerminalStatus.safeParse(run.liveRunStatus).success ? [{ run, index }] : []);
+  for (let i = 0; i < unresolved.length; i += 4) {
+    await Promise.all(unresolved.slice(i, i + 4).map(async ({ run, index }) => {
+      const { result, runStatus } = await resolveAttemptResult(user, workflow, run);
+      evidence[index] = presentAttempt(run, result, runStatus);
+    }));
+  }
   const canEdit = enabled && !workflow.archivedAt && access.permissions.has("workflow:edit");
   const canRun = canEdit && workflow.status === "draft" &&
-    (workflow.flowType === "data" && workflow.projectId
-      ? (await getProjectAccess(user, workflow.projectId)).permissions.has("project:workflow:edit")
+    (workflow.flowType === "data"
+      ? (project?.permissions.has("project:workflow:edit") ?? false)
       : access.permissions.has("workflow:run"));
   return {
     enabled,
@@ -143,7 +198,7 @@ export async function listWorkflowScenarios(user: ProjectUser, workflowId: strin
     flowType: workflow.flowType,
     definitionVersion: workflow.definitionVersion,
     scenarios: scenarios.map(presentScenario),
-    runs: runs.map(presentAttempt),
+    runs: evidence,
   };
 }
 
@@ -261,6 +316,41 @@ export async function runWorkflowScenario(user: ProjectUser, input: StartInput) 
   return { id: input.requestId, runId };
 }
 
+async function resolveAttemptResult(user: ProjectUser, workflow: Workflow, attempt: AttemptRow) {
+  const existing = readResult(attempt.resultJson);
+  if (existing || !attempt.runId || !workflow.projectId) {
+    return { result: existing, runStatus: existing?.runStatus ?? null };
+  }
+  const facts = await readWorkflowScenarioFacts(user, {
+    workflowId: workflow.id, projectId: workflow.projectId, flowType: attempt.flowType,
+    runId: attempt.runId, definitionVersion: attempt.definitionVersion,
+  });
+  const runStatus = facts.status;
+  if (!scenarioTerminalStatus.safeParse(runStatus).success) return { result: null, runStatus };
+  const assertions = evaluateWorkflowScenario(JSON.parse(attempt.assertionsJson), facts);
+  const result: StoredResult = {
+    status: !facts.dataEvidenceError && assertions.every(item => item.passed) ? "passed" : "failed",
+    runStatus,
+    assertions,
+    error: facts.dataEvidenceError,
+  };
+  // Only the first terminal read materializes the report. Concurrent readers reuse that result.
+  const db = getSharedPool();
+  const [written] = await db.query<mysql.ResultSetHeader>(
+    "UPDATE workflow_test_scenario_run SET resultJson=? WHERE id=? AND workflowId=? AND resultJson IS NULL",
+    [JSON.stringify(result), attempt.id, workflow.id]
+  );
+  if (written.affectedRows === 0) {
+    const [[stored]] = await db.query<AttemptRow[]>(
+      "SELECT resultJson FROM workflow_test_scenario_run WHERE id=? AND workflowId=?",
+      [attempt.id, workflow.id]
+    );
+    const firstResult = readResult(stored?.resultJson ?? null);
+    if (firstResult) return { result: firstResult, runStatus: firstResult.runStatus };
+  }
+  return { result, runStatus };
+}
+
 export async function getWorkflowScenarioReport(user: ProjectUser, workflowId: string, scenarioRunId: string) {
   const workflow = await requireVisibleWorkflow(user, workflowId);
   const db = getSharedPool();
@@ -271,38 +361,7 @@ export async function getWorkflowScenarioReport(user: ProjectUser, workflowId: s
   if (!attempt)
     throw new TRPCError({ code: "NOT_FOUND", message: "没有找到该场景的试跑记录。" });
 
-  let result = readResult(attempt.resultJson);
-  let runStatus: string | null = result?.runStatus ?? null;
-  if (!result && attempt.runId && workflow.projectId) {
-    const facts = await readWorkflowScenarioFacts(user, {
-      workflowId, projectId: workflow.projectId, flowType: attempt.flowType,
-      runId: attempt.runId, definitionVersion: attempt.definitionVersion,
-    });
-    if (facts) {
-      runStatus = facts.status;
-      if (scenarioTerminalStatus.safeParse(facts.status).success) {
-        const assertions = evaluateWorkflowScenario(JSON.parse(attempt.assertionsJson), facts);
-        result = {
-          status: !facts.dataEvidenceError && assertions.every(item => item.passed) ? "passed" : "failed",
-          runStatus,
-          assertions,
-          error: facts.dataEvidenceError,
-        };
-        // Only the first terminal read materializes the report. Subsequent reads return the same evidence.
-        const [written] = await db.query<mysql.ResultSetHeader>(
-          "UPDATE workflow_test_scenario_run SET resultJson=? WHERE id=? AND workflowId=? AND resultJson IS NULL",
-          [JSON.stringify(result), scenarioRunId, workflowId]
-        );
-        if (written.affectedRows === 0) {
-          const [[stored]] = await db.query<AttemptRow[]>(
-            "SELECT resultJson FROM workflow_test_scenario_run WHERE id=? AND workflowId=?",
-            [scenarioRunId, workflowId]
-          );
-          result = readResult(stored?.resultJson ?? null) ?? result;
-        }
-      }
-    }
-  }
+  const { result, runStatus } = await resolveAttemptResult(user, workflow, attempt);
   // Read current child permissions and states after resolving the parent result.
   const links = attempt.runId && attempt.flowType !== "data"
     ? (await readDurableRunLinks(attempt.runId, user)).filter(link => link.direction === "child")
@@ -330,9 +389,7 @@ export async function getWorkflowScenarioReport(user: ProjectUser, workflowId: s
     attempt,
   }));
   return {
-    ...presentAttempt(attempt),
-    status: result?.status ?? "pending" as const,
-    runStatus,
+    ...presentAttempt(attempt, result, runStatus),
     assertions: result?.assertions ?? [],
     error: result?.error ?? null,
     childRuns,

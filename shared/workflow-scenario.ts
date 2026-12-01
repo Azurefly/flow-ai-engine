@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { workflowScenarioFieldLimits, workflowScenarioOutputPathPattern } from "./workflow-scenario-fields";
 
 const nodeId = z.string().min(1).max(120);
-const count = z.number().int().min(0).max(100000);
+const count = z.number().int().min(0).max(workflowScenarioFieldLimits.count);
 export const scenarioTerminalStatus = z.enum(["success", "failed", "cancelled", "terminated"]);
-const scalar = z.union([z.string().max(1000), z.number(), z.boolean(), z.null()]);
+const scalar = z.union([z.string().max(workflowScenarioFieldLimits.expectedText), z.number(), z.boolean(), z.null()]);
 
 export const workflowScenarioAssertionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("runStatus"), status: scenarioTerminalStatus }),
@@ -12,6 +13,16 @@ export const workflowScenarioAssertionSchema = z.discriminatedUnion("kind", [
     kind: z.literal("taskCount"), nodeId, count,
     userId: z.number().int().positive().optional(),
     status: z.enum(["pending", "claimed", "completed", "cancelled"]).optional(),
+  }),
+  z.object({
+    kind: z.literal("taskOutcome"), nodeId, count,
+    outcome: z.string().trim().min(1).max(workflowScenarioFieldLimits.outcome),
+  }),
+  z.object({
+    kind: z.literal("outputEquals"),
+    path: z.string().trim().min(1).max(workflowScenarioFieldLimits.outputPath)
+      .regex(workflowScenarioOutputPathPattern, "请输入以点分隔的结果字段路径。"),
+    expected: scalar,
   }),
   z.object({
     kind: z.literal("dataRowCount"), count,
@@ -27,7 +38,7 @@ export type WorkflowScenarioAssertion = z.infer<typeof workflowScenarioAssertion
 export type WorkflowScenarioAssertionResult = {
   assertion: WorkflowScenarioAssertion;
   passed: boolean;
-  actual: string | number | boolean;
+  actual: string | number | boolean | null;
 };
 
 export const workflowScenarioSaveSchema = z.object({
@@ -58,7 +69,8 @@ export const workflowScenarioStartSchema = z.object({
 export type WorkflowScenarioFacts = {
   status: string;
   nodeVisits: Record<string, number>;
-  tasks: { id: string; nodeId: string; userId: number | null; status: string }[];
+  tasks: { id: string; nodeId: string; userId: number | null; status: string; outcome?: string }[];
+  output?: unknown;
   rows: Record<string, unknown>[];
   failedNodeIds: string[];
   totalRows?: number;

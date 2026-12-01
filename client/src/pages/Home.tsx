@@ -2950,6 +2950,7 @@ function FlowDesigner({
             isPublished={workflow.status === "published"}
             draftDirty={hasUnpublishedChanges}
             nodes={definition?.nodes ?? []}
+            definition={definition}
             onSaveDraft={canEdit ? onSaveDraftBeforeRun : undefined}
             onClose={() => setScenarioDialogOpen(false)}
             trigger={moreActionsRef.current}

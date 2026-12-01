@@ -159,6 +159,7 @@ describe("发布前业务场景的报警父子流程", () => {
         { kind: "runStatus", status: "success" },
         { kind: "nodeVisits", nodeId: "dispatch", count: 1 },
         { kind: "nodeVisits", nodeId: "end", count: 1 },
+        { kind: "outputEquals", path: "result.alarmId", expected: alarmId },
       ],
     });
     return {
@@ -205,7 +206,7 @@ describe("发布前业务场景的报警父子流程", () => {
       runId: parent.runId, status: "passed", runStatus: "success", definitionVersion: parentWorkflow.definitionVersion,
       childRuns: [{ nodeId: "dispatch", nodeName: "dispatch", workflowId, runId: childRunId, version, childStatus: "success", attempt: 1 }],
     });
-    expect(report.assertions.map(assertion => assertion.actual)).toEqual(["success", 1, 1]);
+    expect(report.assertions.map(assertion => assertion.actual)).toEqual(["success", 1, 1, alarmId]);
     const [finished, child] = await Promise.all([
       owner.workflow.runDetail({ runId: parent.runId }),
       owner.workflow.runDetail({ runId: childRunId }),
@@ -278,6 +279,56 @@ describe("发布前业务场景的报警父子流程", () => {
     const returning = await parkedChild(reopened.runId, first);
     await completeAlarm(reopened, draft, returning, `ALARM-${code}-2`, "rejected");
   }, 50_000);
+
+  it("人工办理动作正确且实例成功时，错误的业务回执仍让场景失败", async () => {
+    const definition = alarmReview(users[1].id, "first");
+    const review = definition.nodes.find(node => node.id === "review")!;
+    review.config.outcomes = [
+      { code: "falseAlarm", label: "关闭误报", sourceHandle: "approved", decision: "approved" },
+    ];
+    definition.edges = definition.edges.filter(edge => edge.id !== "review-returned");
+    definition.nodes = definition.nodes.filter(node => node.id !== "returned");
+    definition.edges = definition.edges.filter(edge => edge.sourceNodeId !== "returned");
+    definition.nodes.find(node => node.id === "end")!.config.resultTemplate = {
+      alarmId: "{{input.alarmId}}", resolution: "已关闭",
+    };
+    const draft = await create(projectId, "误报回执回归", "state", definition);
+    const alarmId = `ALARM-${code}-MISLABEL`;
+    const scenario = await owner.workflow.scenarioSave({
+      workflowId: draft.id, name: "误报必须正确结案", input: { alarmId },
+      assertions: [
+        { kind: "runStatus", status: "success" },
+        { kind: "nodeVisits", nodeId: "end", count: 1 },
+        { kind: "taskOutcome", nodeId: "review", outcome: "falseAlarm", count: 1 },
+        { kind: "taskOutcome", nodeId: "review", outcome: "approved", count: 0 },
+        { kind: "outputEquals", path: "alarmId", expected: alarmId },
+        { kind: "outputEquals", path: "resolution", expected: "误报关闭" },
+      ],
+    });
+    const run = await owner.workflow.scenarioRun({
+      workflowId: draft.id, scenarioId: scenario.id, expectedRevision: scenario.revision,
+      expectedDefinitionVersion: draft.definitionVersion, requestId: randomUUID(),
+    });
+    const taskId = await vi.waitFor(async () => {
+      await drainWorkflowJobs(20);
+      const wait = await owner.workflow.runDetail({ runId: run.runId });
+      expect(wait.status).toBe("waiting");
+      const task = wait.taskActivities.find(item => item.nodeId === "review" && item.status === "pending");
+      expect(task).toBeDefined();
+      return task!.id;
+    }, { timeout: 12_000, interval: 100 });
+    await operator.task.execute({ taskId, result: { decision: "approved", outcome: "falseAlarm" } });
+    const report = await vi.waitFor(async () => {
+      await drainWorkflowJobs(20);
+      const current = await owner.workflow.scenarioReport({ workflowId: draft.id, scenarioRunId: run.id });
+      expect(current.runStatus).toBe("success");
+      return current;
+    }, { timeout: 12_000, interval: 100 });
+    expect(report.status).toBe("failed");
+    expect(report.assertions.map(({ passed, actual }) => [passed, actual])).toEqual([
+      [true, "success"], [true, 1], [true, 1], [true, 0], [true, alarmId], [false, "已关闭"],
+    ]);
+  }, 35_000);
 
   it.each(["external-node", "other-project"] as const)("阻断不安全的子流程绑定 %s，记录拒绝且不创建父子实例", async kind => {
     const childProject = kind === "other-project" ? foreignProjectId : projectId;

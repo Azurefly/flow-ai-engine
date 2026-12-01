@@ -1,9 +1,11 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { formatConsoleRoute } from "@shared/console-route";
 import { newOperationUuid } from "@shared/resource-creation";
 import { readRunInputRows, runInputRowsFromValue, type RunInputKind, type RunInputRow } from "@shared/run-input-editor";
+import { appendMissingWorkflowInputs, workflowInputSuggestions } from "@shared/workflow-input-suggestions";
 import type { WorkflowScenarioAssertion } from "@shared/workflow-scenario";
+import { workflowScenarioFieldLimits, workflowScenarioOutputPathPattern } from "@shared/workflow-scenario-fields";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -15,6 +17,7 @@ type NodeChoice = { id: string; name: string };
 type TrialState = "pending" | "passed" | "failed";
 type HistoryItem = {
   id: string;
+  scenarioId: string;
   scenarioName: string;
   scenarioRevision: number;
   definitionVersion: number;
@@ -28,6 +31,7 @@ type Attempt = {
   expectedDefinitionVersion: number;
   requestId: string;
 };
+type ExpectedKind = "text" | "number" | "boolean" | "null";
 type AssertionDraft = {
   key: string;
   kind: AssertionKind;
@@ -36,6 +40,10 @@ type AssertionDraft = {
   userId: string;
   status: string;
   where: RunInputRow[];
+  path: string;
+  expectedKind: ExpectedKind;
+  expectedValue: string;
+  outcome: string;
 };
 
 const stateLabels = { pending: "等待结果", passed: "已通过", failed: "未通过" };
@@ -52,14 +60,19 @@ function displayRunStatus(status: string) {
 const assertionLabels: Record<AssertionKind, string> = {
   runStatus: "运行终态", nodeVisits: "节点成功次数", taskCount: "符合条件的待办数",
   dataRowCount: "符合条件的结果行数", failedNode: "指定节点失败",
+  outputEquals: "返回字段等于预期值", taskOutcome: "办理动作符合预期",
 };
 const selectClass = "h-9 min-w-0 rounded-md border border-input bg-card px-2 text-sm text-foreground";
 const inputKinds: [RunInputKind, string][] = [
   ["auto", "自动"], ["text", "文本"], ["number", "数值"], ["boolean", "布尔"], ["json", "JSON"],
 ];
+const expectedKinds: [ExpectedKind, string][] = [
+  ["text", "文本"], ["number", "数值"], ["boolean", "布尔"], ["null", "空值（null）"],
+];
 const blankRow = (): RunInputRow => ({ key: "", value: "", kind: "auto" });
 
 function newAssertion(assertion?: WorkflowScenarioAssertion): AssertionDraft {
+  const expected = assertion?.kind === "outputEquals" ? assertion.expected : undefined;
   return {
     key: newOperationUuid(),
     kind: assertion?.kind ?? "runStatus",
@@ -69,6 +82,11 @@ function newAssertion(assertion?: WorkflowScenarioAssertion): AssertionDraft {
     status: assertion?.kind === "runStatus" ? assertion.status
       : assertion?.kind === "taskCount" ? assertion.status ?? "" : "success",
     where: assertion?.kind === "dataRowCount" ? runInputRowsFromValue(assertion.where) : [],
+    path: assertion?.kind === "outputEquals" ? assertion.path : "",
+    expectedKind: expected === null ? "null" : typeof expected === "number" ? "number"
+      : typeof expected === "boolean" ? "boolean" : "text",
+    expectedValue: expected == null ? "" : String(expected),
+    outcome: assertion?.kind === "taskOutcome" ? assertion.outcome : "",
   };
 }
 
@@ -78,8 +96,24 @@ function serializeAssertion(draft: AssertionDraft): WorkflowScenarioAssertion {
     if (!draft.nodeId) throw new Error("请选择要核对的节点。");
     return { kind: draft.kind, nodeId: draft.nodeId };
   }
+  if (draft.kind === "outputEquals") {
+    const path = draft.path.trim();
+    if (!path) throw new Error("请填写返回字段路径。");
+    if (path.length > workflowScenarioFieldLimits.outputPath || !workflowScenarioOutputPathPattern.test(path))
+      throw new Error("请输入以点分隔的返回字段路径。");
+    if (draft.expectedKind === "null") return { kind: draft.kind, path, expected: null };
+    const { input, errors } = readRunInputRows([{ key: path, value: draft.expectedValue, kind: draft.expectedKind }]);
+    if (errors.length) throw new Error(errors.join(" "));
+    const expected = input[path];
+    if (typeof expected !== "string" && typeof expected !== "number" && typeof expected !== "boolean")
+      throw new Error("预期值须为文本、数值、布尔或空值。");
+    if (typeof expected === "string" && expected.length > workflowScenarioFieldLimits.expectedText)
+      throw new Error(`预期文本最多 ${workflowScenarioFieldLimits.expectedText} 字符。`);
+    return { kind: draft.kind, path, expected };
+  }
   const count = Number(draft.count);
-  if (!draft.count.trim() || !Number.isSafeInteger(count) || count < 0) throw new Error("预期数量应为非负整数。");
+  if (!draft.count.trim() || !Number.isSafeInteger(count) || count < 0 || count > workflowScenarioFieldLimits.count)
+    throw new Error(`预期数量应为 0 到 ${workflowScenarioFieldLimits.count} 之间的整数。`);
   if (draft.kind === "dataRowCount") {
     const { errors, input } = readRunInputRows(draft.where);
     if (errors.length) throw new Error(errors.join(" "));
@@ -91,6 +125,13 @@ function serializeAssertion(draft: AssertionDraft): WorkflowScenarioAssertion {
   }
   if (!draft.nodeId) throw new Error("请选择要核对的节点。");
   if (draft.kind === "nodeVisits") return { kind: draft.kind, nodeId: draft.nodeId, count };
+  if (draft.kind === "taskOutcome") {
+    const outcome = draft.outcome.trim();
+    if (!outcome) throw new Error("请填写办理动作编码。");
+    if (outcome.length > workflowScenarioFieldLimits.outcome)
+      throw new Error(`办理动作编码最多 ${workflowScenarioFieldLimits.outcome} 字符。`);
+    return { kind: draft.kind, nodeId: draft.nodeId, outcome, count };
+  }
   const userId = draft.userId.trim() ? Number(draft.userId) : undefined;
   if (userId !== undefined && (!Number.isSafeInteger(userId) || userId <= 0)) throw new Error("办理人账号 ID 应为正整数。");
   return {
@@ -135,7 +176,7 @@ function AssertionFields({ row, kinds, nodes, onChange }: {
   onChange: (next: AssertionDraft) => void;
 }) {
   const change = (patch: Partial<AssertionDraft>) => onChange({ ...row, ...patch });
-  const usesNode = ["nodeVisits", "taskCount", "failedNode"].includes(row.kind);
+  const usesNode = ["nodeVisits", "taskCount", "taskOutcome", "failedNode"].includes(row.kind);
   return (
     <div className="grid min-w-0 gap-2">
       <label className="grid gap-1">
@@ -180,11 +221,43 @@ function AssertionFields({ row, kinds, nodes, onChange }: {
           </label>
         </div>
       )}
+      {row.kind === "taskOutcome" && (
+        <label className="grid gap-1">
+          办理动作编码
+          <Input value={row.outcome} maxLength={workflowScenarioFieldLimits.outcome} placeholder="例如 approved"
+            onChange={event => change({ outcome: event.target.value })} />
+        </label>
+      )}
+      {row.kind === "outputEquals" && (
+        <div className="grid min-w-0 gap-2">
+          <label className="grid gap-1">
+            返回字段路径
+            <Input value={row.path} maxLength={workflowScenarioFieldLimits.outputPath} placeholder="例如 resolution 或 alarm.status"
+              onChange={event => change({ path: event.target.value })} />
+          </label>
+          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+            <label className="grid gap-1">
+              预期值类型
+              <select className={selectClass} value={row.expectedKind}
+                onChange={event => change({ expectedKind: event.target.value as ExpectedKind })}>
+                {expectedKinds.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+              </select>
+            </label>
+            {row.expectedKind !== "null" && (
+              <label className="grid gap-1">
+                预期值
+                <Input value={row.expectedValue} maxLength={workflowScenarioFieldLimits.expectedText} placeholder={row.expectedKind === "boolean" ? "true 或 false" : undefined}
+                  onChange={event => change({ expectedValue: event.target.value })} />
+              </label>
+            )}
+          </div>
+        </div>
+      )}
       {row.kind === "dataRowCount" && <InputRows rows={row.where} onChange={where => change({ where })} label="结果匹配" />}
-      {row.kind !== "runStatus" && row.kind !== "failedNode" && (
+      {row.kind !== "runStatus" && row.kind !== "failedNode" && row.kind !== "outputEquals" && (
         <label className="grid gap-1">
           预期数量
-          <Input type="number" min={0} value={row.count} onChange={event => change({ count: event.target.value })} />
+          <Input type="number" min={0} max={workflowScenarioFieldLimits.count} value={row.count} onChange={event => change({ count: event.target.value })} />
         </label>
       )}
     </div>
@@ -202,12 +275,14 @@ function describeAssertion(assertion: WorkflowScenarioAssertion, nodes: NodeChoi
       assertion.status ? taskStatuses[assertion.status as keyof typeof taskStatuses] ?? assertion.status : "",
       `${assertion.count} 条待办`,
     ].filter(Boolean).join(" · ");
+    case "taskOutcome": return `${name} · 办理动作 ${assertion.outcome} · ${assertion.count} 次`;
+    case "outputEquals": return `返回字段 ${assertion.path} = ${JSON.stringify(assertion.expected)}`;
     case "dataRowCount": return `${Object.entries(assertion.where).map(([key, value]) =>
       `${key} = ${JSON.stringify(value)}`).join(" 且 ") || "全部结果"} · ${assertion.count} 行`;
   }
 }
 
-function TrialHistory({ workflowId, version, runs, nodes = [], selected, onSelect, onLocate }: {
+function TrialHistory({ workflowId, version, runs, nodes = [], selected, onSelect, onLocate, revisions }: {
   workflowId: string;
   version: number;
   runs: HistoryItem[];
@@ -215,6 +290,7 @@ function TrialHistory({ workflowId, version, runs, nodes = [], selected, onSelec
   selected: string | null;
   onSelect: (runId: string) => void;
   onLocate?: (nodeId: string) => void;
+  revisions?: ReadonlyMap<string, number>;
 }) {
   const utils = trpc.useUtils();
   const report = trpc.workflow.scenarioReport.useQuery(
@@ -245,6 +321,7 @@ function TrialHistory({ workflowId, version, runs, nodes = [], selected, onSelec
               <span className="ml-2 text-muted-foreground">
                 v{run.definitionVersion} · 场景修订 {run.scenarioRevision} · {stateLabels[data?.id === run.id ? data.status : run.status]}
                 {run.definitionVersion !== version ? " · 历史版本" : ""}
+                {(revisions?.get(run.scenarioId) ?? run.scenarioRevision) > run.scenarioRevision ? " · 场景已修改，需复跑" : ""}
               </span>
               <time className="block text-xs text-muted-foreground" dateTime={run.createdAt.toISOString()}>
                 {run.createdAt.toLocaleString("zh-CN")}
@@ -319,10 +396,10 @@ function TrialHistory({ workflowId, version, runs, nodes = [], selected, onSelec
 }
 
 export function WorkflowScenarioReview({ workflowId, version }: { workflowId: string; version: number }) {
-  const cases = trpc.workflow.scenarioList.useQuery({ workflowId }, { retry: false });
+  const cases = trpc.workflow.scenarioList.useQuery({ workflowId, definitionVersion: version }, { retry: false });
   const [selected, setSelected] = useState<string | null>(null);
   const workflow = trpc.workflow.get.useQuery({ id: workflowId }, {
-    enabled: cases.data?.runs.some(run => run.definitionVersion === version) === true,
+    enabled: cases.data?.definitionVersion === version && cases.data.runs.length > 0,
     retry: false,
   });
   if (cases.isPending) return <p role="status">正在读取试跑证据…</p>;
@@ -332,13 +409,21 @@ export function WorkflowScenarioReview({ workflowId, version }: { workflowId: st
       <Button type="button" size="sm" variant="outline" onClick={() => void cases.refetch()}>重新读取试跑证据</Button>
     </div>
   );
-  const runs = cases.data.runs.filter(run => run.definitionVersion === version);
+  const { runs, scenarios } = cases.data;
+  const attempted = new Set(runs.map(run => run.scenarioId));
+  const untested = scenarios.filter(scenario => !attempted.has(scenario.id));
+  const revisions = new Map(scenarios.map(scenario => [scenario.id, scenario.revision]));
   const nodes = workflow.isSuccess && workflow.data.definitionVersion === version ? workflow.data.definition.nodes : [];
   return (
     <section aria-label="业务场景试跑证据" className="space-y-3 rounded-lg border border-border p-3">
       <h2 className="text-sm font-semibold">v{version} 业务场景试跑证据</h2>
+      {untested.length > 0 && (
+        <ul aria-label="此版本未试跑的场景" className="space-y-1 text-sm text-muted-foreground">
+          {untested.map(scenario => <li key={scenario.id} className="break-words">{scenario.name} · 此版本未试跑</li>)}
+        </ul>
+      )}
       <TrialHistory workflowId={workflowId} version={version} runs={runs} nodes={nodes}
-        selected={selected ?? runs[0]?.id ?? null} onSelect={setSelected} />
+        selected={runs.find(run => run.id === selected)?.id ?? runs[0]?.id ?? null} onSelect={setSelected} revisions={revisions} />
     </section>
   );
 }
@@ -365,13 +450,14 @@ function storeAttempt(scope: string | null, attempt: Attempt | null) {
 }
 
 export default function WorkflowScenarioDialog({
-  workflowId, workflowName, isPublished, draftDirty, nodes, onSaveDraft, onClose, trigger,
+  workflowId, workflowName, isPublished, draftDirty, nodes, definition, onSaveDraft, onClose, trigger,
 }: {
   workflowId: string;
   workflowName: string;
   isPublished: boolean;
   draftDirty: boolean;
   nodes: NodeChoice[];
+  definition: unknown;
   onSaveDraft?: () => Promise<void>;
   onClose: () => void;
   trigger: HTMLElement | null;
@@ -386,6 +472,9 @@ export default function WorkflowScenarioDialog({
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [inputRows, setInputRows] = useState<RunInputRow[]>([]);
+  const suggestedInputs = useMemo(() => workflowInputSuggestions(definition).map(row =>
+    row.kind === "text" ? { ...row, kind: "auto" as const } : row
+  ), [definition]);
   const [assertions, setAssertions] = useState<AssertionDraft[]>(() => [newAssertion()]);
   const [pending, setPending] = useState(() => getStoredAttempt(scope, workflowId));
   const [savingDraft, setSavingDraft] = useState(false);
@@ -399,7 +488,7 @@ export default function WorkflowScenarioDialog({
   const canRun = data?.enabled && data.canRun;
   const kinds: AssertionKind[] = ["nodeVisits", "failedNode"];
   if (data?.flowType === "data") kinds.push("dataRowCount");
-  else kinds.push("taskCount");
+  else kinds.push("taskCount", "taskOutcome", "outputEquals");
   const terminalKey = assertions.find(item => item.kind === "runStatus")?.key;
   function setAttempt(next: Attempt | null) {
     setPending(next);
@@ -549,6 +638,13 @@ export default function WorkflowScenarioDialog({
                   <Input value={name} onChange={event => setName(event.target.value)} maxLength={120} />
                 </label>
                 <InputRows rows={inputRows} onChange={setInputRows} label="输入" />
+                {suggestedInputs.length > 0 && (
+                  <Button type="button" size="sm" variant="outline"
+                    disabled={!suggestedInputs.some(row => !inputRows.some(existing => existing.key.trim() === row.key))}
+                    onClick={() => setInputRows(rows => appendMissingWorkflowInputs(rows, suggestedInputs))}>
+                    从流程引用补充输入字段
+                  </Button>
+                )}
                 {assertions.map((item, index) => (
                   <div key={item.key} className="space-y-2 rounded-md bg-muted/50 p-2.5">
                     <AssertionFields row={item} kinds={item.key === terminalKey ? ["runStatus"] : kinds} nodes={nodes} onChange={updated =>
