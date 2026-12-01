@@ -143,6 +143,9 @@ const OrganizationManagementPage = lazy(
 const WorkflowTestRunModal = lazy(
   () => import("@/components/WorkflowTestRunModal")
 );
+const WorkflowScenarioDialog = lazy(
+  () => import("@/components/WorkflowScenarioDialog")
+);
 
 type FlowEditorReturn = "center" | "workspace" | "detail" | "warehouse";
 type UserIdentity = {
@@ -2367,6 +2370,7 @@ function FlowDesigner({
     return () => observer.disconnect();
   }, [name]);
   const [runDialogOpen, setRunDialogOpen] = useState(false);
+  const [scenarioDialogOpen, setScenarioDialogOpen] = useState(false);
   const [membersDialogOpen, setMembersDialogOpen] = useState(false);
   const [governanceDialogOpen, setGovernanceDialogOpen] = useState(false);
   const [subflowDialogOpen, setSubflowDialogOpen] = useState(false);
@@ -2661,6 +2665,11 @@ function FlowDesigner({
             <DropdownMenuItem aria-label="预检流程" onClick={onValidate} disabled={!canPublish || editorBusy}>
               <CheckCircle2 size={15} />预检流程
             </DropdownMenuItem>
+            {workflow.projectId && (
+              <DropdownMenuItem disabled={editorBusy} onClick={() => setScenarioDialogOpen(true)}>
+                <Play size={15} />业务场景试跑
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               className={controlTextClass}
               onClick={() => setMembersDialogOpen(true)}
@@ -2931,6 +2940,22 @@ function FlowDesigner({
             : undefined
         }
       />
+
+      {scenarioDialogOpen && (
+        <ErrorBoundary><Suspense fallback={<p role="status">正在打开业务场景试跑…</p>}>
+          <WorkflowScenarioDialog
+            key={workflow.id}
+            workflowId={workflow.id}
+            workflowName={workflow.name}
+            isPublished={workflow.status === "published"}
+            draftDirty={hasUnpublishedChanges}
+            nodes={definition?.nodes ?? []}
+            onSaveDraft={canEdit ? onSaveDraftBeforeRun : undefined}
+            onClose={() => setScenarioDialogOpen(false)}
+            trigger={moreActionsRef.current}
+          />
+        </Suspense></ErrorBoundary>
+      )}
 
       {membersDialogOpen && (
         <ErrorBoundary><Suspense fallback={<p role="status">正在加载成员与权限…</p>}>

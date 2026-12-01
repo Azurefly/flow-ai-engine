@@ -1,4 +1,4 @@
-import { assertDurableAdmission } from "./durable-subflow-binding";
+import { assertDurableAdmission, loadPublishedChild } from "./durable-subflow-binding";
 import { isDurableSubflow } from "../shared/durable-subflow";
 import { childWaitsToSettle, settleChild, startDurableChild, stopDurableChildren, type ChildDecision } from "./durable-subflow-runtime";
 import { interpolate, resolveTemplates, compareCondition, selectRouterRoutes } from "./workflow-routing";
@@ -72,6 +72,10 @@ import {
 } from "../shared/workflow-node-contract";
 import { resolveWorkflowExecutionSource } from "../shared/workflow-execution-source";
 import { assertRunPreflightRevision } from "./workflow-run-revision";
+import { getWorkflowAccess } from "./iam-service";
+import {
+  assertWorkflowScenarioDefinitionSafe, assertWorkflowScenarioDraft, workflowScenarioJobNamespace,
+} from "./workflow-scenario-policy";
 import { listLLMModels } from "./_core/llm";
 import { httpResponseDiagnostic, httpTransportDiagnostic } from "./http-request-diagnostic";
 import { withHttpClientIdentity } from "./http-client-headers";
@@ -1334,6 +1338,7 @@ async function createFailureAlerts(
     ownerUserId: number;
     triggeredByUserId: number;
     details: JsonRecord;
+    localOnly?: boolean;
   },
   executor: mysql.Pool | mysql.PoolConnection = db()
 ) {
@@ -1356,6 +1361,7 @@ async function createFailureAlerts(
       ]
     );
   }
+  if (input.localOnly) return;
   const notificationPayload = {
     title: "Flow AI Engine 运行失败",
     content: `流程：${input.workflowName}\n运行：${input.runId}\n原因：${String(input.details.message ?? "未知错误")}`,
@@ -1436,6 +1442,7 @@ export async function submitWorkflowRun(input: {
   triggerType?: string;
   expectedDefinitionVersion?: number;
   expectedExecutionPlanHash?: string;
+  scenario?: { projectId: string; flowType: "state" | "control"; tokenVersion?: number };
 }) {
   const [workflowRows] = await db().query<mysql.RowDataPacket[]>(
     "SELECT id,ownerUserId,name,projectId,flowType,status,auditStatus,archivedAt,definitionVersion,definitionJson,publishedExecutionPlanJson,publishedExecutionPlanHash FROM workflow WHERE id=? LIMIT 1",
@@ -1443,6 +1450,11 @@ export async function submitWorkflowRun(input: {
   );
   const workflow = workflowRows[0] as PersistedWorkflow | undefined;
   if (!workflow) throw new TRPCError({ code: "NOT_FOUND", message: "流程不存在。" });
+  if (input.scenario) {
+    assertWorkflowScenarioDraft(input.scenario.projectId, workflow);
+    if (workflow.flowType !== input.scenario.flowType)
+      throw new TRPCError({ code: "CONFLICT", message: "流程类型已变化，请重新打开场景。" });
+  }
   if (workflow.flowType === "data")
     throw new TRPCError({ code: "BAD_REQUEST", message: "数据流程必须通过数据流运行入口启动。" });
   if (workflow.archivedAt)
@@ -1475,9 +1487,14 @@ export async function submitWorkflowRun(input: {
         }).plan;
   const executableDefinition = executablePlan.definition;
   assertRunPreflightRevision(Number(workflow.definitionVersion), input.expectedExecutionPlanHash ? hashWorkflowExecutionPlan(executablePlan) : "", input);
+  if (input.scenario)
+    assertWorkflowScenarioDefinitionSafe(executableDefinition, input.scenario.flowType, {
+      allowDurableChildren: true,
+    });
   const requestedIdempotencyKey = input.idempotencyKey?.trim();
+  const jobNamespace = input.scenario ? workflowScenarioJobNamespace : "workflow:start";
   const jobIdempotencyKey = requestedIdempotencyKey
-    ? `workflow:start:${input.workflowId}:${input.triggeredBy.id}:${requestedIdempotencyKey}`
+    ? `${jobNamespace}:${input.workflowId}:${input.triggeredBy.id}:${requestedIdempotencyKey}`
     : `workflow:start:${randomUUID()}`;
   const [existingJobs] = await db().query<mysql.RowDataPacket[]>(
     "SELECT id,runId,status FROM workflow_run_job WHERE idempotencyKey=? LIMIT 1",
@@ -1500,15 +1517,29 @@ export async function submitWorkflowRun(input: {
     userRole: input.triggeredBy.role,
     permission: "workflow:run",
     authorizedAt: new Date().toISOString(),
+    ...(input.scenario ? { scenario: true, scenarioProjectId: input.scenario.projectId } : {}),
   };
   const checkpoint = initialWorkflowCheckpoint(runId, executableDefinition, input.workflowInput ?? {}, input.triggeredBy.id, input.requestId ?? currentRequestId() ?? null);
   const context = checkpoint.context;
   const connection = await db().getConnection();
   try {
     await connection.beginTransaction();
+    let scenarioActor: WorkflowUser | undefined;
+    if (input.scenario) {
+      const [actors] = await connection.query<mysql.RowDataPacket[]>(
+        "SELECT id,role,status,tokenVersion FROM users WHERE id=? FOR SHARE",
+        [input.triggeredBy.id]
+      );
+      const actor = actors[0];
+      if (!actor || actor.status !== "active" ||
+          (input.scenario.tokenVersion !== undefined && Number(actor.tokenVersion) !== input.scenario.tokenVersion))
+        throw new TRPCError({ code: "FORBIDDEN", message: "登录状态已变化，请重新登录后试跑。" });
+      scenarioActor = { id: Number(actor.id), role: actor.role === "admin" ? "admin" : "user" };
+      authorizationSnapshot.userRole = scenarioActor.role;
+    }
     if (workflow.projectId) await lockActiveProject(connection, String(workflow.projectId), "share");
     const [lockedWorkflowRows] = await connection.query<mysql.RowDataPacket[]>(
-      "SELECT archivedAt,flowType,status,definitionVersion FROM workflow WHERE id=? LIMIT 1 FOR SHARE",
+      "SELECT projectId,archivedAt,flowType,status,definitionVersion FROM workflow WHERE id=? LIMIT 1 FOR SHARE",
       [input.workflowId]
     );
     if (!lockedWorkflowRows[0]) throw new Error("流程不存在。");
@@ -1516,12 +1547,33 @@ export async function submitWorkflowRun(input: {
       throw new Error("已归档流程不能发起运行，请先恢复流程。");
     if (String(lockedWorkflowRows[0].flowType) === "data")
       throw new Error("数据流程必须通过数据流运行入口启动。");
+    if (input.scenario && scenarioActor) {
+      const lockedWorkflow = lockedWorkflowRows[0];
+      assertWorkflowScenarioDraft(input.scenario.projectId, {
+        projectId: lockedWorkflow.projectId, status: lockedWorkflow.status, archivedAt: lockedWorkflow.archivedAt,
+      });
+      if (lockedWorkflow.flowType !== input.scenario.flowType)
+        throw new TRPCError({ code: "CONFLICT", message: "流程类型已变化，请重新打开场景。" });
+      const access = await getWorkflowAccess(scenarioActor, input.workflowId, { connection, lock: true });
+      if (!access.permissions.has("workflow:edit") || !access.permissions.has("workflow:run"))
+        throw new TRPCError({ code: "FORBIDDEN", message: "当前账号需要流程编辑和运行权限。" });
+    }
     if (
       String(lockedWorkflowRows[0].status) !== String(workflow.status) ||
       Number(lockedWorkflowRows[0].definitionVersion) !==
         Number(workflow.definitionVersion)
-    )
-      throw new Error("流程版本在提交运行期间发生变化，请重新发起运行。");
+    ) {
+      const message = "流程版本在提交运行期间发生变化，请重新发起运行。";
+      if (input.scenario) throw new TRPCError({ code: "CONFLICT", message });
+      throw new Error(message);
+    }
+    if (input.scenario) {
+      for (const node of executableDefinition.nodes.filter(isDurableSubflow)) {
+        await loadPublishedChild(node, input.workflowId, input.triggeredBy.id, connection, {
+          scenarioProjectId: input.scenario.projectId,
+        });
+      }
+    }
     await connection.query(
       "INSERT INTO workflow_run (id,workflowId,ownerUserId,triggeredByUserId,flowType,triggerType,status,definitionSnapshotJson,inputJson,contextJson,authorizationSnapshotJson,executionPlanJson,executionPlanHash,executionSource,definitionVersion,requestId) VALUES (?,?,?,?,?,?,'queued',?,?,?,?,?,?,?,?,?)",
       [
@@ -1723,7 +1775,7 @@ export async function markWorkflowRunFailed(
       }
     }
     const [rows] = await connection.query<mysql.RowDataPacket[]>(
-      `SELECT r.id,r.workflowId,r.ownerUserId,r.triggeredByUserId,r.startedAt,w.name
+      `SELECT r.id,r.workflowId,r.ownerUserId,r.triggeredByUserId,r.startedAt,r.authorizationSnapshotJson,w.name
          FROM workflow_run r JOIN workflow w ON w.id=r.workflowId WHERE r.id=? LIMIT 1 FOR UPDATE`,
       [runId]
     );
@@ -1775,6 +1827,7 @@ export async function markWorkflowRunFailed(
         ownerUserId: Number(run.ownerUserId),
         triggeredByUserId: Number(run.triggeredByUserId),
         details,
+        localOnly: asRecord(readJson(run.authorizationSnapshotJson)).scenario === true,
       },
       connection
     );

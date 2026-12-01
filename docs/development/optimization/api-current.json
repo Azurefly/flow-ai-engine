@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 227,
+  "count": 231,
   "namespaces": {
     "assistant": {
       "source": "server/assistant-router.ts",
@@ -922,6 +922,22 @@
         {
           "name": "workflow.runtimeModels",
           "method": "query"
+        },
+        {
+          "name": "workflow.scenarioList",
+          "method": "query"
+        },
+        {
+          "name": "workflow.scenarioReport",
+          "method": "query"
+        },
+        {
+          "name": "workflow.scenarioRun",
+          "method": "mutation"
+        },
+        {
+          "name": "workflow.scenarioSave",
+          "method": "mutation"
         },
         {
           "name": "workflow.search",

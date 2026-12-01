@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "./ui/button";
 import {
@@ -17,6 +17,9 @@ import {
 } from "@shared/workflow-review-snapshot";
 
 const statusLabel = { init: "待审核", approved: "已通过", rejected: "已驳回" };
+const WorkflowScenarioReview = lazy(() => import("./WorkflowScenarioDialog").then(module => ({
+  default: module.WorkflowScenarioReview,
+})));
 
 export default function WorkflowReviewDialog({
   projectId,
@@ -37,6 +40,7 @@ export default function WorkflowReviewDialog({
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState("");
   const [allowed, setAllowed] = useState(initial.actions?.canReview === true);
+  const [showScenarioEvidence, setShowScenarioEvidence] = useState(false);
   const submitting = useRef(false);
   const mutation = trpc.project.auditWorkflow.useMutation({
     onSuccess: () => {
@@ -192,6 +196,16 @@ export default function WorkflowReviewDialog({
               查看完整流程
             </Button>
           </section>
+          <Button type="button" variant="outline" size="sm" aria-expanded={showScenarioEvidence}
+            onClick={() => setShowScenarioEvidence(open => !open)}>
+            {showScenarioEvidence ? "收起试跑证据" : "查看试跑证据"}
+          </Button>
+          {showScenarioEvidence && (
+            <Suspense fallback={<p role="status">正在加载试跑证据…</p>}>
+              <WorkflowScenarioReview key={`${snapshot.id}:${snapshot.definitionVersion}`}
+                workflowId={snapshot.id} version={snapshot.definitionVersion} />
+            </Suspense>
+          )}
           <p className="aiflow-type-body text-muted-foreground">
             {decision === "approved"
               ? "审核通过后，具备发布权限的人员可按审批规则发布此版本；不会自动发布。"

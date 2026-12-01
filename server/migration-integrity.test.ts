@@ -226,9 +226,27 @@ describe("database migration integrity", () => {
       "0050_assistant_history_indexes",
       "0051_assistant_workflow_creation_default",
       "0052_assistant_workspace_default",
-        "0053_runtime_scaling",
+      "0053_runtime_scaling",
+      "0054_workflow_test_scenarios",
     ]);
-      expect(journal.entries.at(-1)?.idx).toBe(53);
+    expect(journal.entries.at(-1)?.idx).toBe(54);
+  });
+  it("adds workflow scenarios and versioned evidence without changing existing data", () => {
+    const migration = readFileSync(
+      new URL("../drizzle/0054_workflow_test_scenarios.sql", import.meta.url),
+      "utf8"
+    );
+    expect(migration).toMatch(/CREATE TABLE `workflow_test_scenario`/);
+    expect(migration).toMatch(/CREATE TABLE `workflow_test_scenario_run`/);
+    expect(migration).toContain("`scenarioRevision` int NOT NULL");
+    expect(migration).toContain("`definitionVersion` int NOT NULL");
+    expect(migration).toContain("`assertionsJson` longtext NOT NULL");
+    expect(migration).toContain("`resultJson` longtext,");
+    expect(migration).toContain("(`workflowId`,`definitionVersion`,`createdAt`,`id`)");
+    expect(migration).not.toMatch(/(?:^|\n)\s*(?:DROP|TRUNCATE|DELETE|UPDATE)\b/i);
+    for (const [, table] of migration.matchAll(/ALTER TABLE `([^\s`]+)`/g)) {
+      expect(["workflow_test_scenario", "workflow_test_scenario_run"]).toContain(table);
+    }
   });
   it("等待分支迁移原子替换唯一约束并保留所有旧记录", () => {
     const migration = readFileSync(

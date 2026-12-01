@@ -15,6 +15,7 @@
 | 了解原始问题和方案取舍 | [功能与需求评审摘要](review-baseline.md)、[功能补齐与整改设计](remediation-design.md) |
 | 从电脑端用户角度核对易用性和容量 | [流程绘制、办理、权限和并发评估](user-workflow-assessment-2026-11-22.md) |
 | 对照线上评估核查助手建流、函数审核与数据算子 | [11 月 28 日评估与实施范围](workflow-evaluation-2026-11-28.md) |
+| 保存并复跑业务用例、送审时查看候选版本证据 | [业务场景试跑](workflow-scenarios.md) |
 | 核对路由条件、分支连线与相邻配置 | [路由编辑与桌面走查](router-desktop-review-2026-11-22.md) |
 | 调整页面、交互或动效 | [前端约束](frontend.md)、[开源动效研究与界面评审](ui-motion-review.md)、[查询交互回归表](../query-interaction-regression-checklist.md) |
 | 新增接口、节点、作业、表 | [后端约束](backend.md)、[数据库与迁移](database.md)、[节点契约](../aiflow-reference-node-contract.md) |
@@ -26,7 +27,7 @@
 
 ## 从页面定位到执行与验收
 
-[当前注册的 API](optimization/api-current.json)按模块列出 227 个过程和调用方式。接口变化后在仓库根目录运行 `node --import tsx scripts/index-project-api.mjs` 更新，加 `--check` 可检查生成物。审计对照使用上面的基线清单。
+[当前注册的 API](optimization/api-current.json)按模块列出 231 个过程和调用方式。接口变化后在仓库根目录运行 `node --import tsx scripts/index-project-api.mjs` 更新，加 `--check` 可检查生成物。审计对照使用上面的基线清单。
 
 在 [Home](../../client/src/pages/Home.tsx) 找页面装配，在 [console-route](../../shared/console-route.ts) 找可直达的路由，在 [routers](../../server/routers.ts) 找同名 tRPC 过程。表定义及索引集中在 [schema](../../drizzle/schema.ts)。下表的最后一列是适合修改后先跑的一条用例。
 
@@ -36,6 +37,7 @@
 | 组织树、主部门、成员和权限继承 | [组织管理](../../client/src/components/OrganizationManagementPage.tsx) | `config.organizationDirectory`、[组织写服务](../../server/organization-write-service.ts) | [组织权限](../../server/organization-management.integration.test.ts) |
 | 业务项目、工作域、CSV、项目角色和部门授权 | [业务中心和工作区](../../client/src/components/ProjectWorkspace.tsx) | `project`、`config.workDomains`、[项目生命周期](../../server/project-lifecycle.ts) | [项目工作区](../../server/project-workspace.integration.test.ts)、[多部门授权](../../server/project-department-access.integration.test.ts) |
 | 流程设计、三类节点、草稿、审核、版本恢复 | [画布](../../client/src/components/WorkflowCanvas.tsx)、[节点契约](../../shared/workflow-node-contract.ts) | `workflow`、`project.auditWorkflow`、[编译](../../server/workflow-compiler.ts)、[版本](../../server/workflow-revision.ts) | [定义往返保存](../../server/workflow-definition-persistence.integration.test.ts) |
+| 业务场景、版本化试跑、断言与审核证据 | [场景面板](../../client/src/components/WorkflowScenarioDialog.tsx)、[审核](../../client/src/components/WorkflowReviewDialog.tsx) | [场景服务](../../server/workflow-scenario-service.ts)、[运行适配](../../server/workflow-scenario-execution.ts) | [真实 MySQL 与 Worker](../../server/workflow-scenario.integration.test.ts) |
 | 流程仓库、归档恢复、导出及导入 | [流程仓库](../../client/src/components/WorkflowWarehouse.tsx) | [仓库导入](../../server/warehouse-import.ts)、[创建请求记录](../../server/workflow-creation-request.ts) | [三类流程往返验收](../../scripts/warehouse-roundtrip-acceptance.mjs) |
 | 状态与控制流、条件、并行、循环、子流程、LLM | [流程类型契约](../../shared/flow-profile-contract.ts) | [运行准入](../../server/workflow-run-readiness.ts)、[执行器](../../server/workflow-engine.ts)、[同步子流程诊断](../../server/subflow-diagnostics.ts) | [真实 HTTP 与节点日志](../../server/workflow-engine.integration.test.ts)、[流程治理](../../server/workflow-governance.integration.test.ts) |
 | 收件、会签、或签、移交、撤回、人员卡片 | [工作台](../../client/src/components/ProcessWorkbench.tsx)、[工作台实例页](../../client/src/components/ProcessWorkbenchRunPage.tsx) | `task`、[任务服务](../../server/p1-service.ts)、[人员状态](../../server/participant-state-runtime.ts) | [参与人全生命周期](../../server/participant-state.integration.test.ts)、[办理动作](../../server/p1-task.integration.test.ts)、[工作台实例桌面验收 FT016-c](../../tests/cases/02-模块功能用例/AiFlowGraph-模块功能用例.md#测试点-ft016) |

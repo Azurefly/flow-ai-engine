@@ -8,9 +8,15 @@ import { isParticipantStateDefinition } from "../shared/participant-state";
 import { getSharedPool } from "./db";
 import { getWorkflowAccess } from "./iam-service";
 import {
+  assertWorkflowScenarioDefinitionSafe,
+  hasPinnedScenarioChild,
+  workflowScenarioProjectEnabled,
+} from "./workflow-scenario-policy";
+import {
   assertWorkflowExecutionPlan,
   WorkflowCompileError,
   type WorkflowDefinition,
+  type WorkflowExecutionPlan,
   type WorkflowNode,
 } from "./workflow-compiler";
 
@@ -39,12 +45,27 @@ export async function loadPublishedChild(
   parentWorkflowId: string,
   actorId: number,
   connection?: mysql.PoolConnection,
-  checkParentRunAccess = false
+  options?: { checkParentRunAccess?: boolean; scenarioProjectId?: string }
 ) {
   const config = node.config;
   const childId = String(config.subflowId ?? "").trim();
+  const scenarioProjectId = options?.scenarioProjectId;
+  function reject(message: string): never {
+    diagnostic(
+      node,
+      scenarioProjectId === undefined
+        ? message
+        : `调用节点「${node.name || node.id}」：${message}`
+    );
+  }
   if (!childId || childId === parentWorkflowId)
-    diagnostic(node, "子调用必须选择另一个已发布流程，不能调用自身。");
+    reject("子调用必须选择另一个已发布流程，不能调用自身。");
+  if (scenarioProjectId !== undefined) {
+    if (!workflowScenarioProjectEnabled(scenarioProjectId))
+      reject("场景试跑的父子流程须位于当前指定的独立测试项目。");
+    if (!hasPinnedScenarioChild(node))
+      reject("场景试跑需要固定子流程的发布版本与执行摘要。");
+  }
   childCallOptions(config);
   const executor = connection ?? getSharedPool();
   const lock = connection ? " FOR SHARE" : "";
@@ -54,8 +75,8 @@ export async function loadPublishedChild(
   );
   const account = accounts[0];
   if (account?.status !== "active")
-    diagnostic(node, "发起人账号已停用，无法调用子流程。");
-  if (checkParentRunAccess) {
+    reject("发起人账号已停用，无法调用子流程。");
+  if (options?.checkParentRunAccess) {
     const parent = await getWorkflowAccess(
       { id: actorId, role: account.role },
       parentWorkflowId,
@@ -65,7 +86,15 @@ export async function loadPublishedChild(
       !parent.permissions.has("workflow:view") ||
       !parent.permissions.has("workflow:run")
     )
-      diagnostic(node, "发起人的父流程调用权限已变化，子实例未创建。");
+      reject("发起人的父流程调用权限已变化，子实例未创建。");
+  }
+  if (scenarioProjectId !== undefined) {
+    const [[parent]] = await executor.query<mysql.RowDataPacket[]>(
+      "SELECT projectId,archivedAt FROM workflow WHERE id=?" + lock,
+      [parentWorkflowId]
+    );
+    if (parent?.projectId !== scenarioProjectId || parent.archivedAt)
+      reject("场景试跑的父子流程须位于当前指定的独立测试项目。");
   }
   const access = await getWorkflowAccess(
     { id: actorId, role: account.role },
@@ -76,7 +105,7 @@ export async function loadPublishedChild(
     !access.permissions.has("workflow:view") ||
     !access.permissions.has("workflow:run")
   )
-    diagnostic(node, "目标子流程不可调用，请核对项目及流程的查看、运行权限。");
+    reject("目标子流程不可调用，请核对项目及流程的查看、运行权限。");
   const [rows] = await executor.query<mysql.RowDataPacket[]>(
     "SELECT w.ownerUserId,w.projectId,w.flowType,w.name,v.version,v.executionPlanJson,v.executionPlanHash " +
       "FROM workflow w JOIN workflow_version v ON v.workflowId=w.id AND v.version=COALESCE(?,w.definitionVersion) " +
@@ -87,24 +116,34 @@ export async function loadPublishedChild(
   );
   const row = rows[0];
   if (!row?.executionPlanJson || !row.executionPlanHash)
-    diagnostic(
-      node,
-      "目标流程或所选发布版本不可调用，请核对发布、审核和归档状态。"
-    );
+    reject("目标流程或所选发布版本不可调用，请核对发布、审核和归档状态。");
+  if (scenarioProjectId !== undefined && row.projectId !== scenarioProjectId)
+    reject("场景试跑的父子流程须位于当前指定的独立测试项目。");
   if (config.childPlanHash && config.childPlanHash !== row.executionPlanHash)
-    diagnostic(node, "子流程固定版本的执行摘要不匹配，请重新选择版本。");
-  const plan = assertWorkflowExecutionPlan(
-    typeof row.executionPlanJson === "string"
-      ? JSON.parse(row.executionPlanJson)
-      : row.executionPlanJson,
-    String(row.executionPlanHash),
-    row.flowType
-  );
-  if (plan.definition.nodes.some(child => child.type === "subflow"))
-    diagnostic(
-      node,
-      "持久调用当前限定一层，目标版本含有子调用。请选用无嵌套的已发布流程。"
+    reject("子流程固定版本的执行摘要不匹配，请重新选择版本。");
+  let plan: WorkflowExecutionPlan;
+  try {
+    plan = assertWorkflowExecutionPlan(
+      typeof row.executionPlanJson === "string"
+        ? JSON.parse(row.executionPlanJson)
+        : row.executionPlanJson,
+      String(row.executionPlanHash),
+      row.flowType
     );
+  } catch (error) {
+    if (scenarioProjectId !== undefined)
+      reject("场景试跑无法验证目标子流程的固定执行计划。");
+    throw error;
+  }
+  if (plan.definition.nodes.some(child => child.type === "subflow"))
+    reject("持久调用当前限定一层，目标版本含有子调用。请选用无嵌套的已发布流程。");
+  if (scenarioProjectId !== undefined) {
+    try {
+      assertWorkflowScenarioDefinitionSafe(plan.definition, row.flowType);
+    } catch {
+      reject("子流程版本不符合场景试跑的本地节点范围。");
+    }
+  }
   return {
     id: childId,
     ownerUserId: Number(row.ownerUserId),

@@ -24,6 +24,11 @@ import { currentRequestId } from "./_core/http-security";
 import { assertWorkflowExecutionPlan, type WorkflowExecutionPlan } from "./workflow-compiler";
 import { resolveWorkflowExecutionSource } from "../shared/workflow-execution-source";
 import { assertRunPreflightRevision } from "./workflow-run-revision";
+import { getWorkflowAccess } from "./iam-service";
+import {
+  assertScenarioSampleRows, assertWorkflowScenarioDefinitionSafe, assertWorkflowScenarioDraft,
+  scenarioDataflowSource, scenarioSourceAssetId,
+} from "./workflow-scenario-policy";
 import { probeSafeHttpEndpoint } from "./workflow-engine";
 import { resolveExternalSecret } from "./service-endpoint-service";
 import { normalizeRows } from "./dataflow-dataset-rows";
@@ -1128,15 +1133,19 @@ export async function listDataflows(user: DataflowUser, projectId: string) {
   }));
 }
 
-type ManualRunScope = { projectId: string; workflowId: string; mode?: "formal" | "test"; idempotencyKey: string };
+type ManualRunScope = { projectId: string; workflowId: string; mode?: "formal" | "test"; idempotencyKey: string; scenario?: { requestId: string } };
 function manualReceiptId(userId: number, scope: ManualRunScope) {
-  return createHash("sha256").update(JSON.stringify([userId,scope.projectId,scope.workflowId,scope.mode ?? "formal",scope.idempotencyKey])).digest("hex");
+  const identity = [userId, scope.projectId, scope.workflowId, scope.mode ?? "formal", scope.idempotencyKey];
+  return createHash("sha256").update(JSON.stringify(scope.scenario ? ["workflow_scenario", ...identity] : identity)).digest("hex");
 }
 export async function dataflowRunReceipt(user: DataflowUser, input: ManualRunScope) {
   await requireProjectAccess(user, input.projectId, input.mode === "test" ? "edit" : "run");
+  const scenarioPredicate = input.scenario ? " AND r.executionSource=? AND r.requestId=?" : "";
   const [rows] = await db().query<mysql.RowDataPacket[]>(
-    "SELECT r.id,r.status FROM dataflow_manual_receipt m JOIN dataflow_run r ON r.id=m.runId WHERE m.id=? AND r.projectId=? AND r.workflowId=? AND r.triggeredByUserId=?",
-    [manualReceiptId(user.id,input),input.projectId,input.workflowId,user.id]
+    `SELECT r.id,r.status FROM dataflow_manual_receipt m JOIN dataflow_run r ON r.id=m.runId
+     WHERE m.id=? AND r.projectId=? AND r.workflowId=? AND r.triggeredByUserId=?${scenarioPredicate}`,
+    [manualReceiptId(user.id, input), input.projectId, input.workflowId, user.id,
+      ...(input.scenario ? [scenarioDataflowSource, input.scenario.requestId] : [])]
   );
   return rows[0] ? { runId: String(rows[0].id), status: String(rows[0].status) } : null;
 }
@@ -1154,8 +1163,11 @@ export async function runDataflow(
     hostedTaskUid?: string;
     expectedDefinitionVersion?: number;
     expectedExecutionPlanHash?: string;
+    scenario?: { requestId: string };
   }
 ) {
+  if (input.scenario && (input.mode !== "test" || input.triggerType === "schedule"))
+    throw new TRPCError({ code: "BAD_REQUEST", message: "场景试跑仅支持手动测试。" });
   const accessMode =
     input.triggerType === "schedule" || input.mode === "test" ? "edit" : "run";
   const admissionPermission = accessMode === "edit"
@@ -1225,6 +1237,19 @@ export async function runDataflow(
         return { runId: String(receipt.runId), status: String(original[0].status), output: null };
       }
     }
+    if (input.scenario) {
+      assertWorkflowScenarioDraft(input.projectId, {
+        projectId: workflow.projectId, status: workflow.status, archivedAt: workflow.archivedAt,
+      });
+      const workflowAccess = await getWorkflowAccess(
+        { id: Number(actor.id), role: actor.role === "admin" ? "admin" : "user" },
+        input.workflowId,
+        { connection, lock: true }
+      );
+      if (!workflowAccess.permissions.has("workflow:edit"))
+        throw new TRPCError({ code: "FORBIDDEN", message: "当前账号需要流程编辑权限。" });
+      assertScenarioSampleRows(input.data?.rows);
+    }
     if (input.triggerType === "schedule" && workflow.status !== "published")
       throw new Error("定时调度的流程必须处于已发布状态。 ");
     if (input.mode !== "test" && workflow.status !== "published")
@@ -1255,6 +1280,26 @@ export async function runDataflow(
     }
     assertRunPreflightRevision(Number(workflow.definitionVersion), executionPlanHash, input);
     definition = executionPlan.definition;
+    if (input.scenario) {
+      assertWorkflowScenarioDefinitionSafe(executionPlan.definition, "data");
+      const ids = Array.from(new Set(executionPlan.definition.nodes.map(scenarioSourceAssetId).filter(Boolean)));
+      if (ids.length) {
+        const [assets] = await connection.query<mysql.RowDataPacket[]>(
+          `SELECT a.id FROM data_asset a
+           LEFT JOIN data_source s ON s.id=a.sourceId AND s.projectId=a.projectId
+           WHERE a.projectId=? AND a.id IN (?) AND a.status='active'
+             AND (a.sourceId IS NULL OR (s.sourceType='inline' AND s.status<>'disabled'))`,
+          [input.projectId, ids]
+        );
+        const usable = new Set(assets.map(asset => String(asset.id)));
+        const incompatible = executionPlan.definition.nodes.find(node => {
+          const assetId = scenarioSourceAssetId(node);
+          return assetId && !usable.has(assetId);
+        });
+        if (incompatible)
+          throw new TRPCError({ code: "BAD_REQUEST", message: `节点「${incompatible.name || incompatible.id}」只可使用测试项目的内联数据资源。` });
+      }
+    }
     await assertDataflowResourcesReady(connection,input.projectId,definition,true);
     const admission = input.scheduleAdmission
       ? await lockNativeScheduleAdmission(
@@ -1271,7 +1316,7 @@ export async function runDataflow(
       );
       if (!hosted[0]) throw new ScheduleSupersededError();
     }
-    const requestId = currentRequestId() ?? null;
+    const requestId = input.scenario?.requestId ?? currentRequestId() ?? null;
     await connection.query(
       "INSERT INTO dataflow_run (id,projectId,workflowId,triggerType,scheduleBucket,status,definitionSnapshotJson,executionPlanJson,executionPlanHash,executionSource,definitionVersion,requestId,inputJson,triggeredByUserId,admissionPermission) VALUES (?,?,?,?,?, 'queued',?,?,?,?,?,?,?,?,?)",
       [
@@ -1283,7 +1328,7 @@ export async function runDataflow(
         JSON.stringify(definition),
         JSON.stringify(executionPlan),
         executionPlanHash,
-        executionSource,
+        input.scenario ? scenarioDataflowSource : executionSource,
         Number(workflow.definitionVersion),
         requestId,
         JSON.stringify(input.data ?? {}),

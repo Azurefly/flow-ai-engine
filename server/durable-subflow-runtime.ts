@@ -66,18 +66,27 @@ export async function startDurableChild(
     !input.node.config.childPlanHash
   )
     throw new Error("子流程尚未绑定发布版本和执行摘要，请重新保存父流程。");
+  const [[parent]] = await connection.query<mysql.RowDataPacket[]>(
+    `SELECT p.authorizationSnapshotJson, (
+       SELECT COUNT(*) FROM workflow_run_link
+       WHERE parentRunId=p.id AND waitId<>? AND state IN ('waiting','manual')
+     ) AS activeCalls FROM workflow_run p WHERE p.id=? AND p.workflowId=?`,
+    [input.waitId, input.parentRunId, input.parentWorkflowId]
+  );
+  if (!parent) throw new Error("父实例不存在。");
+  // Test identity comes from the parent instance, not its input or checkpoint.
+  const authorization = parse(parent.authorizationSnapshotJson);
+  const scenarioProjectId = authorization?.scenario === true
+    ? String(authorization.scenarioProjectId ?? "")
+    : undefined;
   const child = await loadPublishedChild(
     input.node,
     input.parentWorkflowId,
     input.actorId,
     connection,
-    true
+    { checkParentRunAccess: true, scenarioProjectId }
   );
-  const [active] = await connection.query<mysql.RowDataPacket[]>(
-    "SELECT COUNT(*) AS total FROM workflow_run_link WHERE parentRunId=? AND waitId<>? AND state IN ('waiting','manual')",
-    [input.parentRunId, input.waitId]
-  );
-  if (Number(active[0].total) >= maxDurableCallSites)
+  if (Number(parent.activeCalls) >= maxDurableCallSites)
     throw new Error("单个父实例同时等待的子调用已达八个。");
   const options = childCallOptions(input.node.config);
   const runId = randomUUID(),
@@ -104,6 +113,7 @@ export async function startDurableChild(
         userId: input.actorId,
         permission: "workflow:run",
         source: "durable_child",
+        ...(scenarioProjectId !== undefined ? { scenario: true, scenarioProjectId } : {}),
       }),
       JSON.stringify(child.plan),
       child.planHash,

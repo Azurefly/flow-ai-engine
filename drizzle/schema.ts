@@ -6,6 +6,7 @@ import {
   index,
   int,
   json,
+  longtext,
   mysqlEnum,
   mysqlTable,
   primaryKey,
@@ -1645,6 +1646,68 @@ export const workflowVersions = mysqlTable(
       table.workflowId,
       table.createdAt
     ),
+  ]
+);
+
+export const workflowTestScenarios = mysqlTable(
+  "workflow_test_scenario",
+  {
+    id: varchar("id", { length: 36 }).primaryKey(),
+    workflowId: varchar("workflowId", { length: 36 }).notNull(),
+    name: varchar("name", { length: 120 }).notNull(),
+    revision: int("revision").notNull().default(1),
+    inputJson: longtext("inputJson").notNull(),
+    assertionsJson: longtext("assertionsJson").notNull(),
+    createdByUserId: int("createdByUserId").notNull(),
+    updatedByUserId: int("updatedByUserId").notNull(),
+    createdAt: timestamp("createdAt", { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt").notNull().defaultNow().onUpdateNow(),
+  },
+  table => [
+    foreignKey({
+      name: "wf_test_scenario_workflow_fk",
+      columns: [table.workflowId],
+      foreignColumns: [workflows.id],
+    }).onDelete("cascade"),
+    index("wf_test_scenario_workflow_updated_idx").on(table.workflowId, table.updatedAt, table.id),
+  ]
+);
+
+export const workflowTestScenarioRuns = mysqlTable(
+  "workflow_test_scenario_run",
+  {
+    id: varchar("id", { length: 36 }).primaryKey(),
+    scenarioId: varchar("scenarioId", { length: 36 }).notNull(),
+    scenarioRevision: int("scenarioRevision").notNull(),
+    workflowId: varchar("workflowId", { length: 36 }).notNull(),
+    flowType: mysqlEnum("flowType", ["state", "control", "data"]).notNull(),
+    definitionVersion: int("definitionVersion").notNull(),
+    scenarioName: varchar("scenarioName", { length: 120 }).notNull(),
+    inputJson: longtext("inputJson").notNull(),
+    assertionsJson: longtext("assertionsJson").notNull(),
+    requestedByUserId: int("requestedByUserId").notNull(),
+    runId: varchar("runId", { length: 64 }),
+    resultJson: longtext("resultJson"),
+    createdAt: timestamp("createdAt", { fsp: 3 }).notNull().defaultNow(),
+  },
+  table => [
+    foreignKey({
+      name: "wf_test_scenario_run_scenario_fk",
+      columns: [table.scenarioId],
+      foreignColumns: [workflowTestScenarios.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "wf_test_scenario_run_workflow_fk",
+      columns: [table.workflowId],
+      foreignColumns: [workflows.id],
+    }).onDelete("cascade"),
+    index("wf_test_scenario_run_workflow_version_idx").on(
+      table.workflowId,
+      table.definitionVersion,
+      table.createdAt,
+      table.id
+    ),
+    index("wf_test_scenario_run_scenario_idx").on(table.scenarioId, table.createdAt, table.id),
   ]
 );
 

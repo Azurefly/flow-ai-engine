@@ -60,6 +60,7 @@ services:
       FLOW_BOOTSTRAP_ADMIN_PASSWORD: ${UI_ACCEPTANCE_ADMIN_PASSWORD:?Dedicated administrator password required}
       JWT_SECRET: ${UI_ACCEPTANCE_JWT_SECRET:?Dedicated signing key required}
       WORKFLOW_WORKER_ENABLED: "true"
+      FLOW_WORKFLOW_SCENARIO_PROJECT_ID: ${FLOW_WORKFLOW_SCENARIO_PROJECT_ID:-}
       DATA_CONNECTOR_ALLOWED_HOSTS: mysql
       IMAGE_ID: ${UI_ACCEPTANCE_IMAGE_ID:?Verified image ID required}
       FLOW_ARTIFACT_DIR: /var/lib/flow-ai/artifacts

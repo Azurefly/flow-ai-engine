@@ -70,10 +70,13 @@ const maxChunkBytes = 450 * 1024;
 // Participant-route projection and shared canvas captions: about 1700 / 529.5 KiB.
 // Contextual assistant shortcuts and default Agent controls: 1707.76 / 532.39 KiB on Windows.
 // UDF approval, multi-row samples and structured filter/formula controls: 1717.80 / 535.55 KiB.
-const maxTotalBytes = 1_720 * 1024;
+// The on-demand workflow scenario editor and review evidence bring the set to 1720.40 KiB.
+// Linked child-run evidence in the scenario report measures 1721.36 KiB raw.
+const maxTotalBytes = 1_722 * 1024;
 // A separate on-demand conversion dialog moves 3.5 kB off the initial canvas path.
 // Workflow diagnostics, receiver selection and column suggestions measure 538.19 KiB.
-const maxTotalGzipBytes = 539 * 1024;
+// With workflow scenario editing and review evidence the compressed set is 545.51 KiB.
+const maxTotalGzipBytes = 546 * 1024;
 // The assistant loads its Markdown parser only when a reply is displayed.
 const maxMarkdownBytes = 70 * 1024;
 const maxMarkdownGzipBytes = 28 * 1024;

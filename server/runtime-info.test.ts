@@ -54,14 +54,15 @@ describe("runtime identity and readiness contract", () => {
     expect(info).toHaveProperty("buildTime");
     expect(info).toHaveProperty("imageId");
     expect(info.migrationVersion).toBe(DATABASE_MIGRATION_VERSION);
-    expect(DATABASE_MIGRATION_VERSION).toBe("0053_runtime_scaling");
-    expect(DATABASE_MIGRATION_EPOCH).toBe(1795932511838);
-    expect(DATABASE_REQUIRED_COLUMN_COUNT).toBe(85);
+    expect(DATABASE_MIGRATION_VERSION).toBe("0054_workflow_test_scenarios");
+    expect(DATABASE_MIGRATION_EPOCH).toBe(1796109163173);
+    expect(DATABASE_REQUIRED_COLUMN_COUNT).toBe(108);
     expect(migrationJournal.entries.at(-1)).toMatchObject({
       tag: DATABASE_MIGRATION_VERSION,
       when: DATABASE_MIGRATION_EPOCH,
     });
     expect(runtimeSource).toContain("flow_project_unit");
+    expect(runtimeSource).toContain("workflow_test_scenario_run");
     expect(runtimeSource).toContain("utf8mb4_0900_ai_ci");
     expect(info.worker).toHaveProperty("started");
     expect(info.capabilities.map(item => item.id)).toEqual([

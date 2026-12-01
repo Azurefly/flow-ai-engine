@@ -19,7 +19,6 @@ import {
   runDataSourceTestJobOnce,
 } from "./p2-service";
 
-type WorkflowUser = { id: number; role: "user" | "admin" };
 type JsonRecord = Record<string, unknown>;
 
 type ClaimedJob = {
@@ -702,16 +701,7 @@ export async function stopWorkflowWorker(timeoutMs = 5000) {
   }
 }
 
-export async function submitWorkflowRun(input: {
-  workflowId: string;
-  triggeredBy: WorkflowUser;
-  workflowInput?: JsonRecord;
-  idempotencyKey?: string;
-  requestId?: string;
-  triggerType?: string;
-  expectedDefinitionVersion?: number;
-  expectedExecutionPlanHash?: string;
-}) {
+export async function submitWorkflowRun(input: Parameters<typeof persistWorkflowRun>[0]) {
   const submitted = await persistWorkflowRun(input);
   wakeWorkflowWorker();
   return submitted;

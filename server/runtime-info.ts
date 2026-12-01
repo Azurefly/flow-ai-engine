@@ -7,9 +7,9 @@ import { getSharedPool } from "./db";
 import { assistantHistoryIndexes } from "./assistant-history-query";
 import { effectiveWorkerStatus } from "./worker-presence";
 
-export const DATABASE_MIGRATION_VERSION = "0053_runtime_scaling";
-export const DATABASE_MIGRATION_EPOCH = 1795932511838;
-export const DATABASE_REQUIRED_COLUMN_COUNT = 85;
+export const DATABASE_MIGRATION_VERSION = "0054_workflow_test_scenarios";
+export const DATABASE_MIGRATION_EPOCH = 1796109163173;
+export const DATABASE_REQUIRED_COLUMN_COUNT = 108;
 export const PUBLIC_APP_VERSION = "1.0.0";
 
 export function getPublicReadiness(ready: boolean) {
@@ -92,7 +92,7 @@ export async function checkReadiness() {
       `SELECT COUNT(DISTINCT table_name) AS count
          FROM information_schema.tables
         WHERE table_schema=DATABASE()
-          AND table_name IN ('workflow_run_job','workflow_task_group','workflow_outbox_event','workflow_state_transition','project_service_endpoint','workflow_wait_subscription','workflow_milestone','workflow_task_schedule','dataflow_run_job','dataflow_node_run','dataflow_dataset_artifact','dataflow_lineage_edge','data_source_test_run','resource_creation_request','workflow_creation_request','assistant_agent','assistant_session','assistant_turn','project_import_batch','project_import_row','dataflow_manual_receipt','assistant_turn_job','data_connector_page','data_connector_version','data_connector_write','directory_import_batch','workflow_run_link','login_failure_window','worker_heartbeat')`
+          AND table_name IN ('workflow_run_job','workflow_task_group','workflow_outbox_event','workflow_state_transition','project_service_endpoint','workflow_wait_subscription','workflow_milestone','workflow_task_schedule','dataflow_run_job','dataflow_node_run','dataflow_dataset_artifact','dataflow_lineage_edge','data_source_test_run','resource_creation_request','workflow_creation_request','assistant_agent','assistant_session','assistant_turn','project_import_batch','project_import_row','dataflow_manual_receipt','assistant_turn_job','data_connector_page','data_connector_version','data_connector_write','directory_import_batch','workflow_run_link','login_failure_window','worker_heartbeat','workflow_test_scenario','workflow_test_scenario_run')`
     );
     const [columnRows] = await db().query<mysql.RowDataPacket[]>(
       `SELECT COUNT(*) AS count
@@ -125,7 +125,9 @@ export async function checkReadiness() {
           (table_name='workflow_run_link' AND column_name='executionKey') OR
           (table_name='workflow_wait_subscription' AND column_name='waitType' AND column_type='enum(''timer'',''message'',''child'')') OR
           (table_name='authorization_audit_log' AND column_name='requestId') OR
-          (table_name='organization_unit_role' AND column_name IN ('includeDescendants','effectiveFrom','expiresAt'))
+          (table_name='organization_unit_role' AND column_name IN ('includeDescendants','effectiveFrom','expiresAt')) OR
+          (table_name='workflow_test_scenario' AND column_name IN ('id','workflowId','name','revision','inputJson','assertionsJson','createdByUserId','updatedByUserId','createdAt','updatedAt')) OR
+          (table_name='workflow_test_scenario_run' AND column_name IN ('id','scenarioId','scenarioRevision','workflowId','flowType','definitionVersion','scenarioName','inputJson','assertionsJson','requestedByUserId','runId','resultJson','createdAt'))
         )`
     );
     const [indexRows] = await db().query<mysql.RowDataPacket[]>(
@@ -194,7 +196,7 @@ export async function checkReadiness() {
     const latestMigrationAt = Number(migrationRows[0]?.latestMigrationAt ?? 0);
     const complete =
       latestMigrationAt >= DATABASE_MIGRATION_EPOCH &&
-      Number(tableRows[0]?.count ?? 0) === 29 &&
+      Number(tableRows[0]?.count ?? 0) === 31 &&
       Number(columnRows[0]?.count ?? 0) === DATABASE_REQUIRED_COLUMN_COUNT &&
       Number(indexRows[0]?.count ?? 0) === 26 &&
       Number(projectUnitCollationRows[0]?.count ?? 0) === 3 &&

@@ -11,6 +11,7 @@ import { checkLlmService } from "./llm-service-check";
 import { cancelDataflowRun } from "./dataflow-run-control";
 import { authorizationAuditPageInput } from "./authorization-audit-pagination";
 import { workflowConfigurationToken } from "./workflow-creation-request";
+import { workflowScenarioSaveSchema, workflowScenarioStartSchema } from "../shared/workflow-scenario";
 import { resourceRequestKeyPattern } from "../shared/resource-creation";
 import { getWorkflowPublicationAccess } from "./workflow-publication-access";
 import {
@@ -1699,6 +1700,18 @@ export const appRouter = router({
     runReadiness: protectedProcedure
       .input(z.object({ workflowId: z.string().min(8).max(64), input: z.record(z.string(), z.unknown()).optional(), mode: z.enum(["formal", "test"]) }))
       .mutation(async ({ ctx, input }) => (await import("./workflow-run-readiness")).inspectWorkflowRunReadiness(ctx.user, input)),
+    scenarioList: protectedProcedure
+      .input(z.object({ workflowId: z.string().min(8).max(64) }))
+      .query(async ({ ctx, input }) => (await import("./workflow-scenario-service")).listWorkflowScenarios(ctx.user, input.workflowId)),
+    scenarioSave: protectedProcedure
+      .input(workflowScenarioSaveSchema)
+      .mutation(async ({ ctx, input }) => (await import("./workflow-scenario-service")).saveWorkflowScenario(ctx.user, input)),
+    scenarioRun: protectedProcedure
+      .input(workflowScenarioStartSchema)
+      .mutation(async ({ ctx, input }) => (await import("./workflow-scenario-service")).runWorkflowScenario(ctx.user, input)),
+    scenarioReport: protectedProcedure
+      .input(z.object({ workflowId: z.string().min(8).max(64), scenarioRunId: z.string().uuid() }))
+      .query(async ({ ctx, input }) => (await import("./workflow-scenario-service")).getWorkflowScenarioReport(ctx.user, input.workflowId, input.scenarioRunId)),
     previewParticipants: protectedProcedure
       .input(
         z.object({

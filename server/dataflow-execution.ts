@@ -21,6 +21,10 @@ import { resolveExternalSecret } from "./service-endpoint-service";
 import { resolveDataflowJoinInputs } from "../shared/dataflow-join-inputs";
 import { normalizeRows } from "./dataflow-dataset-rows";
 import { limitDataflowOutputRows } from "./dataflow-output-limit";
+import {
+  assertScenarioSampleRows, assertWorkflowScenarioDefinitionSafe, maxScenarioResultRows,
+  scenarioDataflowSource,
+} from "./workflow-scenario-policy";
 import { joinDataflowRows } from "./dataflow-join-rows";
 import { dataflowReadLimit } from "../shared/dataflow-read-limit";
 import { needsDataflowFile, previewDataflowOutput, readDataflowRows, sampleDataflowRows, storeDataflowRows, type ArtifactIndex } from "./dataflow-artifact-store";
@@ -154,7 +158,7 @@ async function withMysqlConnector<T>(
 async function readConnectorAsset(
   projectId: string,
   assetId: string,
-  options: { columns?: string[]; limit?: number } = {}
+  options: { columns?: string[]; limit?: number; inlineOnly?: boolean } = {}
 ) {
   const limit = dataflowReadLimit(options.limit, 200);
   const readInlineRows = (value: unknown) => {
@@ -182,6 +186,8 @@ async function readConnectorAsset(
       rows: readInlineRows(parseJson(asset.sampleJson, [])),
       schema: parseJson(asset.schemaJson, []),
     };
+  if (options.inlineOnly)
+    throw new Error("场景试跑只能读取测试项目的内联数据资源。");
   if (source.sourceType !== "jdbc")
     throw new Error(
       `数据源类型 ${source.sourceType} 尚未启用数据读取 Connector。`
@@ -304,7 +310,8 @@ async function runDataflowDefinition(
   executionPlan: WorkflowExecutionPlan,
   runId: string,
   requestId: string | null,
-  ownership: DataflowJobOwnership
+  ownership: DataflowJobOwnership,
+  scenarioRows?: Record<string, unknown>[]
 ) {
   const definition = executionPlan.definition;
   const nodes: any[] = Array.isArray(definition?.nodes) ? definition.nodes : [];
@@ -382,7 +389,7 @@ async function runDataflowDefinition(
         return file ? { ...summary, rows: await readDataflowRows(file.id, file.index, file.count) } : summary;
       }));
       if (["start", "begin"].includes(String(node.type)))
-        output = { rows: rowsFromInput(inputs), stage: "start" };
+        output = { rows: scenarioRows ?? rowsFromInput(inputs), stage: "start" };
       else if (["source", "data_source", "table"].includes(String(node.type))) {
         const assetId = String(config.assetId ?? "");
         const columns = readDataflowFieldNames(config.columns, "读取字段");
@@ -390,7 +397,7 @@ async function runDataflowDefinition(
         const versionId = String(config.connectorVersionId ?? "").trim();
         const asset = versionId
           ? await readVersionedAsset({ projectId, assetId, versionId, runId, nodeId, ownership, columns, limit })
-          : await readConnectorAsset(projectId, assetId, { columns, limit });
+          : await readConnectorAsset(projectId, assetId, { columns, limit, inlineOnly: scenarioRows !== undefined });
         output = { ...asset, assetId, execution: "connector_read" };
       } else if (String(node.type) === "filter") {
         const rows = rowsFromInput(inputs);
@@ -440,7 +447,7 @@ async function runDataflowDefinition(
         );
         const left = normalizeRows(inputs[parentIds.indexOf(leftParent)]?.rows ?? []);
         const right = normalizeRows(inputs[parentIds.indexOf(rightParent)]?.rows ?? []);
-        const rows = joinDataflowRows(left, right, config);
+        const rows = joinDataflowRows(left, right, config, scenarioRows ? maxScenarioResultRows : undefined);
         output = { rows, operation: "join" };
       } else if (String(node.type) === "union") {
         let rows = rowsFromInput(inputs);
@@ -571,6 +578,8 @@ async function runDataflowDefinition(
         };
       else throw new Error(`数据流节点类型 ${String(node.type)} 尚未启用。`);
       const outputRows = normalizeRows(output.rows);
+      if (scenarioRows && outputRows.length > maxScenarioResultRows)
+        throw new Error(`试跑单节点最多保留 ${maxScenarioResultRows} 行，请缩小样例或增加筛选。`);
       const schema = inferDatasetSchema(output);
       const schemaHash = createHash("sha256")
         .update(JSON.stringify(schema))
@@ -719,23 +728,23 @@ async function runDataflowDefinition(
   }
   if (outputs.size !== nodes.length)
     throw new Error("数据流存在循环依赖或不可达节点。 ");
-  const terminal = nodes
-    .filter((node: any) => !(outgoing.get(String(node.id)) ?? []).length)
-    .map((node: any) => {
+  const terminalNodes = nodes.filter(node => !(outgoing.get(String(node.id)) ?? []).length);
+  const terminal = terminalNodes.flatMap((node): JsonRecord[] => {
       const output = outputs.get(String(node.id));
       return output
-        ? {
+        ? [{
             ...output,
             nodeId: String(node.id),
             nodeName: String(node.name || node.id),
-          }
-        : null;
-    })
+          }]
+        : [];
+    });
+  const terminalArtifacts = terminalNodes
+    .map(node => artifactByNode.get(String(node.id)))
     .filter(Boolean);
-  const terminalArtifacts = nodes
-    .filter((node: any) => !(outgoing.get(String(node.id)) ?? []).length)
-    .map((node: any) => artifactByNode.get(String(node.id)))
-    .filter(Boolean);
+  if (scenarioRows && terminal.reduce((sum, item) =>
+    sum + Number(item.rowCount ?? (Array.isArray(item.rows) ? item.rows.length : 0)), 0) > maxScenarioResultRows)
+    throw new Error(`试跑所有终点合计最多保留 ${maxScenarioResultRows} 行，请缩小样例或增加筛选。`);
   return { terminals: terminal, terminalArtifacts, nodes: executed };
 }
 
@@ -749,6 +758,7 @@ type ClaimedDataflowJob = {
   executionPlan: WorkflowExecutionPlan;
   executionPlanHash: string;
   requestId: string | null;
+  scenarioRows?: Record<string, unknown>[];
 };
 
 async function claimDataflowJob(
@@ -778,8 +788,10 @@ async function claimDataflowJob(
       return null;
     }
     const [runRows] = await connection.query<mysql.RowDataPacket[]>(
-      "SELECT projectId,status,executionPlanJson,executionPlanHash,requestId FROM dataflow_run WHERE id=? LIMIT 1 FOR UPDATE",
-      [row.runId]
+      `SELECT projectId,status,executionPlanJson,executionPlanHash,executionSource,requestId,
+              CASE WHEN executionSource=? THEN inputJson ELSE NULL END AS scenarioInput
+         FROM dataflow_run WHERE id=? LIMIT 1 FOR UPDATE`,
+      [scenarioDataflowSource, row.runId]
     );
     const lockedRun = runRows[0];
     if (!lockedRun || !["queued", "running"].includes(String(lockedRun.status))) {
@@ -793,12 +805,19 @@ async function claimDataflowJob(
     Object.assign(row, lockedRun);
     const executionPlanHash = String(row.executionPlanHash ?? "");
     let executionPlan: WorkflowExecutionPlan;
+    let scenarioRows: Record<string, unknown>[] | undefined;
     try {
       executionPlan = assertWorkflowExecutionPlan(
         parseJson(row.executionPlanJson, null),
         executionPlanHash,
         "data"
       );
+      if (row.executionSource === scenarioDataflowSource) {
+        assertWorkflowScenarioDefinitionSafe(executionPlan.definition, "data");
+        const input = parseJson(row.scenarioInput, {}) as JsonRecord;
+        assertScenarioSampleRows(input.rows);
+        scenarioRows = input.rows ?? [];
+      }
     } catch (error) {
       const details = JSON.stringify({
         message: error instanceof Error ? error.message : String(error),
@@ -842,6 +861,7 @@ async function claimDataflowJob(
       executionPlan,
       executionPlanHash,
       requestId: row.requestId ? String(row.requestId) : null,
+      scenarioRows,
     };
   } catch (error) {
     await connection.rollback();
@@ -871,7 +891,8 @@ async function processDataflowJob(job: ClaimedDataflowJob) {
       job.executionPlan,
       job.runId,
       job.requestId,
-      { id: job.id, leaseToken: job.leaseToken }
+      { id: job.id, leaseToken: job.leaseToken },
+      job.scenarioRows
     );
     injectDataflowWorkerFault("after_nodes_before_complete");
     const connection = await db().getConnection();
