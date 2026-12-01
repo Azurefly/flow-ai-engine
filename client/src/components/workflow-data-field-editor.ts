@@ -6,6 +6,7 @@ type Profile = {
   fields: Array<{
     key: string;
     label: string;
+    fromInput?: boolean;
     kind?: "select";
     options?: Array<{ value: string; label: string }>;
   }>;
@@ -14,13 +15,13 @@ export const DATA_FIELD_EDITOR_PROFILES: Record<string, Profile> = {
   additionalConditions: {
     label: "筛选条件",
     initial: { field: "", operator: "equals", value: "" },
-    fields: [{ key: "field", label: "字段" }, { key: "operator", label: "比较方式", kind: "select", options: filterOperators }, { key: "value", label: "比较值" }],
+    fields: [{ key: "field", label: "字段", fromInput: true }, { key: "operator", label: "比较方式", kind: "select", options: filterOperators }, { key: "value", label: "比较值" }],
   },
   data_project: {
     label: "投影字段",
     initial: { source: "", target: "" },
     fields: [
-      { key: "source", label: "输入字段" },
+      { key: "source", label: "输入字段", fromInput: true },
       { key: "target", label: "输出字段" },
     ],
   },
@@ -36,7 +37,7 @@ export const DATA_FIELD_EDITOR_PROFILES: Record<string, Profile> = {
     label: "排序字段",
     initial: { field: "", direction: "asc" },
     fields: [
-      { key: "field", label: "字段名称" },
+      { key: "field", label: "字段名称", fromInput: true },
       {
         key: "direction",
         label: "排序方向",

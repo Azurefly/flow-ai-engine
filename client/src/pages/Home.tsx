@@ -2893,7 +2893,7 @@ function FlowDesigner({
           </Button>
         </section>
       )}
-      <EditorPreflightStatus check={compileCheck} diagnostics={compileDiagnostics} />
+      <EditorPreflightStatus check={compileCheck} diagnostics={compileDiagnostics} graph={definition} />
       </div>
       <ErrorBoundary>
         <WorkflowCanvas

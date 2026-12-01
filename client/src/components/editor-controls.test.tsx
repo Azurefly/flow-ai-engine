@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { FLOW_NODE_DEFINITIONS } from "@shared/workflow-node-contract";
 import { EditorPreflightStatus, type CompileDiagnostic } from "./EditorPreflightStatus";
@@ -12,6 +12,17 @@ import { DataflowResultTable } from "./DataflowResultTable";
 
 afterEach(cleanup);
 
+it("画布自动生成的默认出口显示在默认分支区", () => {
+  const field = FLOW_NODE_DEFINITIONS.router.fields.find(item => item.key === "routes")!;
+  render(<ConfigFieldEditor field={field} nodeKind="router" fallback={[]} disabled={false} onChange={vi.fn()}
+    value={[{ handle: "default", label: "默认", target: "fallback", targetNodeId: "fallback" }]}
+    routeNavigation={{ connections: {}, names: {}, fallback: "default", activeEdgeId: null, locate: vi.fn() }} />);
+  const fallback = within(screen.getByRole("region", { name: "默认分支" }));
+  fireEvent.click(fallback.getByRole("button", { name: /默认/ }));
+  expect((screen.getByRole("spinbutton", { name: "优先级" }) as HTMLInputElement).value).toBe("-1");
+  expect(screen.queryByRole("region", { name: "命中条件" })).toBeNull();
+});
+
 it("预检失败时展开全部诊断，逐条定位连线或节点，并跳过无定位的提示", () => {
   const diagnostics: CompileDiagnostic[] = [
     { code: "GLOBAL", message: "流程需补充配置", location: { kind: "definition" } },
@@ -22,17 +33,24 @@ it("预检失败时展开全部诊断，逐条定位连线或节点，并跳过�
   const listener = (event: Event) => focused.push((event as CustomEvent).detail);
   window.addEventListener("flow:focus-node", listener);
   try {
-    const test = render(<EditorPreflightStatus check={{ status: "failed" }} diagnostics={diagnostics} />);
+    const test = render(<EditorPreflightStatus check={{ status: "failed" }} diagnostics={diagnostics} graph={{
+      nodes: [{ id: "node-a", name: "读取客户订单" }, { id: "node-b", name: "汇总地区订单" }],
+      edges: [{ id: "edge-a", sourceNodeId: "node-a", targetNodeId: "node-b" }],
+    }} />);
     expect(screen.getByRole("alert").textContent).toContain("共 3 项问题");
     fireEvent.click(screen.getByText("流程预检未通过", { exact: true }));
     expect(screen.getByText("流程需补充配置")).toBeTruthy();
-    for (const name of ["定位第一项", "连线 edge-a", "节点 node-a"]) {
+    for (const name of ["定位第一项", "连线 读取客户订单 → 汇总地区订单", "节点 读取客户订单"]) {
       const summary = screen.getByText("流程预检未通过", { exact: true });
       if (!summary.closest("details")!.open) fireEvent.click(summary);
       fireEvent.click(screen.getByRole("button", { name }));
       expect(summary.closest("details")!.open).toBe(false);
     }
-    expect(focused).toEqual([{ edgeId: "edge-a" }, { edgeId: "edge-a" }, { nodeId: "node-a" }]);
+    expect(focused).toEqual([
+      { edgeId: "edge-a", focusInspector: true },
+      { edgeId: "edge-a", focusInspector: true },
+      { nodeId: "node-a", focusInspector: true },
+    ]);
     test.rerender(<EditorPreflightStatus check={{ status: "passed" }} diagnostics={[]} />);
     expect(screen.getByRole("status").textContent).toBe("流程预检通过");
     test.rerender(<EditorPreflightStatus check={{ status: "failed", message: "服务超时" }} diagnostics={[]} />);

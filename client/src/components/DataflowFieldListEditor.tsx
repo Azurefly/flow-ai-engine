@@ -1,14 +1,17 @@
 import { fieldListIssue } from "@shared/dataflow-field-list";
+import { DataflowColumnInput } from "./DataflowColumnInput";
 import { Button } from "./ui/button";
 export function DataflowFieldListEditor({
   value,
   disabled,
   label,
+  suggestions,
   onChange,
 }: {
   value: unknown;
   disabled: boolean;
   label: string;
+  suggestions?: readonly string[];
   onChange: (value: unknown) => void;
 }) {
   const issue = fieldListIssue(value);
@@ -37,11 +40,12 @@ export function DataflowFieldListEditor({
           <span className="w-5 shrink-0 text-xs text-muted-foreground">
             {index + 1}
           </span>
-          <input
+          <DataflowColumnInput
             className="h-10 min-w-0 flex-1 rounded-md border border-border bg-card px-2.5 text-sm outline-none focus:ring-2 focus:ring-ring disabled:bg-muted"
             aria-label={`${label}第${index + 1}项字段名称`}
             placeholder="填写字段名称，如 orderId"
             disabled={disabled}
+            suggestions={suggestions}
             value={
               typeof item === "string" ? item : (JSON.stringify(item) ?? "")
             }

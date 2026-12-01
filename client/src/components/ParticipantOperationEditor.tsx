@@ -1,8 +1,10 @@
+import { useId } from "react";
 import {
   participantOperation,
   PARTICIPANT_RELATION_OPTIONS,
   PARTICIPANT_SCOPE_OPTIONS,
 } from "@shared/participant-state";
+import { taskFormViewFields } from "@shared/task-form-view";
 import { WorkflowParticipantPicker } from "./WorkflowParticipantPicker";
 import { TaskFormSchemaEditor } from "./TaskFormSchemaEditor";
 import { ConfigDisclosure } from "./ConfigDisclosure";
@@ -29,15 +31,22 @@ export function ParticipantOperationEditor({
   const operation = participantOperation(config);
   const update = (key: string, value: unknown) =>
     onChange({ ...config, [key]: value });
-  const mode = String(config.assigneeMode || "user");
-  const text = (key: string, label: string, placeholder?: string) => (
+  const mode = String(config.assigneeMode || (config.assigneeUserId ? "user" : "receivers"));
+  const receiverHelpId = useId();
+  const receiverFieldPath = String(config.assigneeFormField ?? "");
+  const resultField = /^result\.([^.{}]+)$/
+    .exec(receiverFieldPath.trim())?.[1].trim();
+  const resultFields = mode === "form_user"
+    ? taskFormViewFields(config.formSchema).filter(field => !/[.{}]/.test(field.key))
+    : [];
+  const declaredResultField = resultFields.some(field => field.key === resultField);
+  const text = (key: string, label: string) => (
     <label className="grid gap-1 text-sm">
       {label}
       <input
         className={inputClass}
         disabled={disabled}
         value={String(config[key] ?? "")}
-        placeholder={placeholder}
         onChange={event => update(key, event.target.value)}
       />
     </label>
@@ -121,6 +130,7 @@ export function ParticipantOperationEditor({
               onChange={event => update("assigneeMode", event.target.value)}
             >
               {[
+                ["receivers", "运行上下文中的接收人"],
                 ["user", "指定人员"],
                 ["form_user", "办理表单中的人员"],
                 ["role", "角色成员"],
@@ -136,6 +146,11 @@ export function ParticipantOperationEditor({
               ))}
             </select>
           </label>
+          {mode === "receivers" && (
+            <p className="text-xs text-muted-foreground">
+              若运行上下文还没有接收人，请选择人员、角色或表单等其他来源。
+            </p>
+          )}
           {workflowId &&
             ["user", "role", "department", "department_manager"].includes(
               mode
@@ -186,15 +201,45 @@ export function ParticipantOperationEditor({
             )}
           {mode === "form_user" && (
             <>
-              {text(
-                "assigneeFormField",
-                "接收人字段路径",
-                "result.receiverUserId"
+              {resultFields.length > 0 && (
+                <label className="grid gap-1 text-sm">
+                  从本操作表单选择接收人字段
+                  <select
+                    className={inputClass}
+                    value={declaredResultField ? resultField : ""}
+                    onChange={event =>
+                      update("assigneeFormField", `result.${event.target.value}`)
+                    }
+                  >
+                    <option value="" disabled>
+                      选择表单字段
+                    </option>
+                    {resultFields.map(field => (
+                      <option key={field.key} value={field.key}>
+                        {field.label}（{field.key}）
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
-              <p className="text-xs text-muted-foreground">
-                result 引用本次办理表单，input 引用启动输入。例如
-                result.receiverUserId，需要在下方表单配置对应的数字字段。
-              </p>
+              <label className="grid gap-1 text-sm">
+                接收人字段路径
+                <input
+                  className={inputClass}
+                  aria-describedby={receiverHelpId}
+                  value={receiverFieldPath}
+                  placeholder="result.receiverUserId"
+                  onChange={event => update("assigneeFormField", event.target.value)}
+                />
+              </label>
+              <div id={receiverHelpId} className="text-xs text-muted-foreground">
+                <p>字段值需为内部账号 ID。result 引用本次办理结果，input 引用启动输入。</p>
+                {resultField && !declaredResultField && (
+                  <p role="status" className="mt-1 font-medium">
+                    此路径未匹配当前表单字段。请选择已配置字段，或在办理时通过「附加结果字段」提供该值。
+                  </p>
+                )}
+              </div>
             </>
           )}
         </fieldset>

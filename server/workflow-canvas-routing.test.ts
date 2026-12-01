@@ -6,6 +6,68 @@ import {
   updateLlmConnections,
 } from "../client/src/components/workflow-canvas-routing";
 import { normalizeReferenceRouterConfig } from "../shared/reference-router-config";
+import { selectRouterRoutes } from "./workflow-routing";
+
+describe("普通画布的默认路由", () => {
+  const defaultRoute = "default";
+  const positiveCondition = { left: "{{input.amount}}", operator: "greaterThan", right: 0 };
+  const connected = syncRouterConfigTargets(
+    { defaultRoute, broadcast: true, routes: [{ handle: "positive", condition: positiveCondition }] },
+    [
+      { sourceHandle: "positive", target: "positive-node" },
+      { sourceHandle: defaultRoute, target: "fallback-node" },
+    ]
+  );
+
+  it("连接的默认出口仅在普通分支未命中时执行，保留目标及人员分配", () => {
+    expect(selectRouterRoutes(connected, { input: { amount: 10 } }).selectedRoutes).toEqual(["positive"]);
+    expect(selectRouterRoutes(connected, { input: { amount: 0 } }, [12]).selectedBranches).toEqual([
+      { handle: defaultRoute, targetNodeId: "fallback-node", userIds: [12] },
+    ]);
+  });
+
+  it("原有的显式默认规则优先于画布自动生成的出口", () => {
+    const config = {
+      ...connected,
+      routes: [...(connected.routes as object[]), { handle: "chosen", targetNodeId: "chosen-node", priority: -1 }],
+    };
+    expect(selectRouterRoutes(config, { input: { amount: 0 } }).selectedRoutes).toEqual(["chosen"]);
+  });
+
+  it("重命名已有默认出口与目标连线后仍仅在未命中时到达默认目标", () => {
+    const rerouted = updateRouterConnections(
+      "router",
+      connected,
+      { ...connected, defaultRoute: "rerouted" },
+      [
+        { source: "router", sourceHandle: "positive", target: "positive-node" },
+        { source: "router", sourceHandle: defaultRoute, target: "fallback-node" },
+      ]
+    );
+    expect(rerouted.edges[1]).toMatchObject({ sourceHandle: "rerouted", target: "fallback-node" });
+    expect(selectRouterRoutes(rerouted.config, { input: { amount: 10 } }).selectedRoutes).toEqual(["positive"]);
+    expect(selectRouterRoutes(rerouted.config, { input: { amount: 0 } }).selectedRoutes).toEqual(["rerouted"]);
+  });
+
+  it.each([
+    { priority: 0 },
+    { routerRulePriority: 0 },
+    { isDefault: false },
+    { condition: positiveCondition },
+    { roleKeys: ["default"] },
+  ])("保留同名出口的显式普通规则 %j", rule => {
+    const routes = (connected.routes as Array<Record<string, unknown>>).map(route =>
+      route.handle === defaultRoute ? { ...route, ...rule } : route
+    );
+    expect(selectRouterRoutes({ ...connected, routes }, { input: { amount: 10 } }).selectedRoutes).toEqual([
+      "positive", defaultRoute,
+    ]);
+  });
+
+  it("人员状态使用原有的独立规则归类", () => {
+    expect(normalizeReferenceRouterConfig(connected).rules.find(rule => rule.handle === defaultRoute)?.isDefault).toBe(false);
+  });
+});
 
 describe("LLM 失败分支连线同步", () => {
   const edges = [

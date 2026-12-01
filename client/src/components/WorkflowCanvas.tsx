@@ -1237,7 +1237,8 @@ export default function WorkflowCanvas({
     { projectId: projectId ?? "" },
     {
       enabled: Boolean(
-        projectId && (selectedResourceKey || selected?.data.kind === "filter" || selected?.data.kind === "sink")
+        projectId && (selectedResourceKey || (selected && flowType === "data" &&
+          ["filter", "sink", "project", "derive", "aggregate", "sort", "map", "deduplicate"].includes(selected.data.kind)))
       ),
       staleTime: 30_000,
     }

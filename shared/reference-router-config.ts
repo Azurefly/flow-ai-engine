@@ -18,6 +18,7 @@ export type NormalizedRouterRule = {
   relation: "and" | "or";
   conditions: SafeRouterCondition[];
   isDefault: boolean;
+  isImplicitDefault?: true;
   hasUnsafeCode: boolean;
 };
 
@@ -89,7 +90,11 @@ function hasLegacyCode(value: unknown) {
   });
 }
 
-export function normalizeReferenceRouterRule(raw: unknown, index: number): NormalizedRouterRule {
+export function normalizeReferenceRouterRule(
+  raw: unknown,
+  index: number,
+  fallbackHandle?: string
+): NormalizedRouterRule {
   const wrapper = asRecord(raw);
   const route = Object.keys(asRecord(wrapper.route)).length ? asRecord(wrapper.route) : wrapper;
   const priorityValue = Number(route.routerRulePriority ?? route.priority ?? wrapper.routerRulePriority ?? wrapper.priority ?? 0);
@@ -105,21 +110,35 @@ export function normalizeReferenceRouterRule(raw: unknown, index: number): Norma
     ...roleKeysFromAuthGroups(route.routerAuthGroups),
   ]);
   const unsafeCode = hasLegacyCode(route.routerJavaCode) || hasLegacyCode(wrapper.codeBlock);
+  const participantCondition = route.participantCondition ?? wrapper.participantCondition;
+  // Older canvas connections materialized the default outlet without its -1 priority.
+  const isImplicitDefault =
+    fallbackHandle !== undefined &&
+    route === wrapper &&
+    route.handle === fallbackHandle &&
+    (route.label === "默认" || (targetNodeId !== "" && route.target === targetNodeId && route.targetNodeId === targetNodeId)) &&
+    route.priority === undefined &&
+    route.routerRulePriority === undefined &&
+    route.isDefault === undefined &&
+    Object.keys(condition).length === 0 &&
+    asArray(route.conditions ?? wrapper.tjsz).length === 0 &&
+    roleKeys.length === 0 &&
+    participantCondition === undefined &&
+    !unsafeCode;
   const createdAtValue = Date.parse(firstText(route.routerCreateTime, route.createdAt));
   return {
     ruleId: firstText(route.routerRuleId, route.id, wrapper.id, handle),
     name: firstText(route.routerRuleName, route.label, wrapper.label, handle),
-    priority,
+    priority: isImplicitDefault ? -1 : priority,
     createdAt: Number.isFinite(createdAtValue) ? createdAtValue : index,
     handle,
     targetNodeId,
     roleKeys,
-    ...((route.participantCondition ?? wrapper.participantCondition) === undefined ? {} : {
-      participantCondition: route.participantCondition ?? wrapper.participantCondition,
-    }),
+    ...(participantCondition === undefined ? {} : { participantCondition }),
     relation: relationValue === "||" || relationValue === "or" || relationValue === "或" ? "or" : "and",
     conditions,
-    isDefault: priority === -1 || route.isDefault === true || wrapper.isDefault === true,
+    isDefault: isImplicitDefault || priority === -1 || route.isDefault === true || wrapper.isDefault === true,
+    ...(isImplicitDefault ? { isImplicitDefault: true } : {}),
     hasUnsafeCode: unsafeCode,
   };
 }
@@ -128,16 +147,21 @@ export function compareRouterRulePriority(left: NormalizedRouterRule, right: Nor
   return right.priority - left.priority || left.createdAt - right.createdAt;
 }
 
-export function normalizeReferenceRouterConfig(config: RouterJsonRecord) {
+export function normalizeReferenceRouterConfig(
+  config: RouterJsonRecord,
+  options?: { inferCanvasDefault?: boolean }
+) {
   const originalRules = asArray(config.lysz);
   const modernRules = asArray(config.routes);
   const source = modernRules.length ? modernRules : originalRules;
+  const defaultRoute = firstText(config.defaultRoute, "default");
+  const fallbackHandle = options?.inferCanvasDefault && modernRules.length ? defaultRoute : undefined;
   const rules = source
-    .map(normalizeReferenceRouterRule)
+    .map((rule, index) => normalizeReferenceRouterRule(rule, index, fallbackHandle))
     .sort(compareRouterRulePriority);
   return {
     broadcast: config.gbms === true || config.gbms === "true" || config.broadcast === true || config.broadcast === "true",
-    defaultRoute: firstText(config.defaultRoute, "default"),
+    defaultRoute,
     rules,
     hasUnsafeCode: rules.some((rule) => rule.hasUnsafeCode),
   };

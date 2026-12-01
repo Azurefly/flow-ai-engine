@@ -72,8 +72,8 @@ const maxChunkBytes = 450 * 1024;
 // UDF approval, multi-row samples and structured filter/formula controls: 1717.80 / 535.55 KiB.
 const maxTotalBytes = 1_720 * 1024;
 // A separate on-demand conversion dialog moves 3.5 kB off the initial canvas path.
-// The full compressed set measures 537.54 KiB on Windows.
-const maxTotalGzipBytes = 538 * 1024;
+// Workflow diagnostics, receiver selection and column suggestions measure 538.19 KiB.
+const maxTotalGzipBytes = 539 * 1024;
 // The assistant loads its Markdown parser only when a reply is displayed.
 const maxMarkdownBytes = 70 * 1024;
 const maxMarkdownGzipBytes = 28 * 1024;

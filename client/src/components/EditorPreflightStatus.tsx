@@ -12,13 +12,29 @@ export type CompileCheckState = {
   message?: string;
 };
 
+type DiagnosticGraph = {
+  nodes: { id: string; name: string }[];
+  edges: { id: string; sourceNodeId: string; targetNodeId: string }[];
+};
+
 function locate(button: HTMLButtonElement, { nodeId, edgeId }: CompileDiagnostic["location"]) {
   const popup = button.closest("details");
   if (popup) popup.open = false;
-  window.dispatchEvent(new CustomEvent("flow:focus-node", { detail: { nodeId, edgeId } }));
+  window.dispatchEvent(new CustomEvent("flow:focus-node", { detail: { nodeId, edgeId, focusInspector: true } }));
 }
 
-export function EditorPreflightStatus({ check, diagnostics }: { check: CompileCheckState; diagnostics: CompileDiagnostic[] }) {
+function locatorLabel({ nodeId, edgeId }: CompileDiagnostic["location"], graph?: DiagnosticGraph | null) {
+  const nameOf = (id: string) => graph?.nodes.find(node => node.id === id)?.name.trim() || id;
+  if (nodeId) return `节点 ${nameOf(nodeId)}`;
+  const edge = graph?.edges.find(item => item.id === edgeId);
+  return edge ? `连线 ${nameOf(edge.sourceNodeId)} → ${nameOf(edge.targetNodeId)}` : `连线 ${edgeId}`;
+}
+
+export function EditorPreflightStatus({ check, diagnostics, graph }: {
+  check: CompileCheckState;
+  diagnostics: CompileDiagnostic[];
+  graph?: DiagnosticGraph | null;
+}) {
   if (check.status === "idle") return null;
   const failed = check.status === "failed";
   const title = check.status === "checking" ? "正在预检流程" : check.status === "passed" ? "流程预检通过"
@@ -35,7 +51,7 @@ export function EditorPreflightStatus({ check, diagnostics }: { check: CompileCh
             {diagnostics.map((item, i) => <li key={`${item.code}-${i}`} className="flex flex-wrap items-baseline gap-2">
               <code>{item.code}</code><span>{item.message}</span>
               {(item.location.nodeId || item.location.edgeId) && <button type="button" className="underline" onClick={event => locate(event.currentTarget, item.location)}>
-                {item.location.nodeId ? `节点 ${item.location.nodeId}` : `连线 ${item.location.edgeId}`}
+                {locatorLabel(item.location, graph)}
               </button>}
             </li>)}
           </ul> : <p>{check.message || "编译服务未能完成本次检查。"}</p>}

@@ -1,5 +1,6 @@
 import React from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { DataflowColumnInput } from "./DataflowColumnInput";
 import { Button } from "./ui/button";
 import {
   appendAggregateMetric,
@@ -17,10 +18,12 @@ const operations = [
 export function AggregateMetricEditor({
   value,
   disabled,
+  suggestions,
   onChange,
 }: {
   value: Record<string, unknown>[];
   disabled: boolean;
+  suggestions?: readonly string[];
   onChange: (value: unknown) => void;
 }) {
   const inputClass =
@@ -102,11 +105,12 @@ export function AggregateMetricEditor({
               </label>
               <label className="aiflow-type-control grid gap-1.5">
                 {count ? "字段（可选）" : "数值字段"}
-                <input
+                <DataflowColumnInput
                   className={inputClass}
                   aria-label={`指标 ${index + 1} 字段`}
                   value={String(metric.field ?? "")}
                   placeholder={count ? "留空统计总行数" : "例如 amount"}
+                  suggestions={suggestions}
                   onChange={event =>
                     onChange(
                       updateAggregateMetric(value, index, {

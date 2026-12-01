@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  DATA_FIELD_EDITOR_PROFILES,
   dataFieldEditorKey,
   newDataFieldItem,
   updateDataFieldItem,
@@ -71,6 +72,15 @@ it("does not mutate defaults when editing a newly added row", () => {
   item.source = "amount";
   expect(newDataFieldItem("data_project")).toEqual({ source: "", target: "" });
 });
+
+it("only suggests data columns for fields that refer to existing inputs", () => {
+  expect(
+    Object.fromEntries(Object.entries(DATA_FIELD_EDITOR_PROFILES).map(([key, profile]) => [
+      key, profile.fields.filter(field => field.fromInput).map(field => field.key),
+    ]))
+  ).toEqual({ additionalConditions: ["field"], data_project: ["source"], data_derive: [], data_sort: ["field"] });
+});
+
 it("rejects incomplete, conflicting and malformed fields before publication", () => {
   expect(() =>
     validateNodeConfig("project", {

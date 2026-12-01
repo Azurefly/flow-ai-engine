@@ -6,6 +6,7 @@ import { usesNodeValueReferences } from "@shared/node-value-reference";
 import { NodeValueEditor, NodeValueSources } from "./NodeValueEditor";
 import { DerivedValueEditor } from "./DerivedValueEditor";
 import { DataflowFieldListEditor } from "./DataflowFieldListEditor";
+import { DataflowColumnInput } from "./DataflowColumnInput";
 import { NodeNumberInput } from "./NodeNumberInput";
 import { isDataflowFieldList } from "@shared/dataflow-field-list";
 import { OPERATE_CONFIG_GROUPS } from "@shared/operate-config-groups";
@@ -90,6 +91,8 @@ export function ConfigFieldEditor({
       ? String(effectiveValue)
       : "";
   const suggestionId = useId();
+  const valueSources = useContext(NodeValueSources);
+  const inputColumns = valueSources.find(source => source.key === "input")?.fields.map(field => field.value);
   const [draft, setDraft] = useState(scalarValue);
   useEffect(() => setDraft(scalarValue), [scalarValue]);
   const label = (
@@ -148,6 +151,7 @@ export function ConfigFieldEditor({
       <AggregateMetricEditor
         value={effectiveValue}
         disabled={disabled}
+        suggestions={inputColumns}
         onChange={onChange}
       />
     );
@@ -269,6 +273,7 @@ export function ConfigFieldEditor({
         field={field}
         nodeKind={nodeKind}
         value={effectiveValue}
+        inputColumns={inputColumns}
         disabled={disabled}
         routeNavigation={routeNavigation}
         participantRouting={participantRouting}
@@ -780,11 +785,13 @@ function OriginalFieldControl({
   spec,
   value,
   disabled,
+  suggestions,
   onChange,
 }: {
   spec: OriginalFieldSpec;
   value: unknown;
   disabled: boolean;
+  suggestions?: readonly string[];
   onChange: (value: unknown) => void;
 }) {
   const inputClass =
@@ -864,13 +871,14 @@ function OriginalFieldControl({
     );
   }
   return (
-    <input
+    <DataflowColumnInput
       className={inputClass}
       type={spec.kind === "number" ? "number" : "text"}
       min={spec.min}
       max={spec.max}
       value={String(value ?? "")}
       disabled={disabled}
+      suggestions={suggestions}
       onChange={event =>
         onChange(
           spec.kind === "number"
@@ -987,6 +995,7 @@ function StructuredValueEditor({
   field,
   nodeKind,
   value,
+  inputColumns,
   disabled,
   routeNavigation,
   participantRouting,
@@ -995,6 +1004,7 @@ function StructuredValueEditor({
   field: FlowNodeDefinition["fields"][number];
   nodeKind?: NodeKind;
   value: unknown;
+  inputColumns?: readonly string[];
   disabled: boolean;
   routeNavigation?: RouteNavigation;
   participantRouting?: ParticipantRoutingEditorContext;
@@ -1077,6 +1087,7 @@ function StructuredValueEditor({
           value={value}
           disabled={disabled}
           label={field.label}
+          suggestions={nodeKind && ["map", "aggregate", "deduplicate"].includes(nodeKind) ? inputColumns : undefined}
           onChange={onChange}
         />
       ) : isSpecializedList ? (
@@ -1087,6 +1098,7 @@ function StructuredValueEditor({
               fieldKey={editorKey}
               item={item}
               disabled={disabled}
+              inputColumns={inputColumns}
               onChange={next =>
                 updateList(
                   list.map((current, itemIndex) =>
@@ -1190,7 +1202,7 @@ function RouteListEditor({ items, disabled, navigation, context, onChange }: {
     select(null);
     navigation?.locate(null);
   }
-  const rows = items.map((item, index) => ({ rule: normalizeReferenceRouterRule(item, index), index }))
+  const rows = items.map((item, index) => ({ rule: normalizeReferenceRouterRule(item, index, navigation?.fallback), index }))
     .sort((a, b) => compareRouterRulePriority(a.rule, b.rule));
   const active = selection && (rows.find(row => row.index === selection.index &&
     (row.rule.handle === selection.handle || row.rule.handle === selection.proposed))
@@ -1372,12 +1384,14 @@ function StructuredListRow({
   fieldKey,
   item,
   disabled,
+  inputColumns,
   onChange,
   onRemove,
 }: {
   fieldKey: string;
   item: unknown;
   disabled: boolean;
+  inputColumns?: readonly string[];
   onChange: (value: unknown) => void;
   onRemove: () => void;
 }) {
@@ -1449,6 +1463,7 @@ function StructuredListRow({
                   : record[spec.key]
               }
               disabled={disabled}
+              suggestions={"fromInput" in spec && spec.fromInput ? inputColumns : undefined}
               onChange={next => onChange(updateDataFieldItem(fieldKey, record, spec.key, next))}
             />
           </label>

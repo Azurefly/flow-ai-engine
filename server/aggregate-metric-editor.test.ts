@@ -54,4 +54,21 @@ describe("聚合指标表单", () => {
     expect(html).toContain('disabled=""');
     expect(html).toContain("删除指标 2");
   });
+  it("suggests upstream columns without changing a dynamic field or empty count", () => {
+    const html = renderToStaticMarkup(
+      createElement(AggregateMetricEditor, {
+        value: [
+          { name: "total", operation: "sum", field: "dynamic_amount" },
+          { name: "rows", operation: "count", field: "" },
+        ],
+        suggestions: ["area", "revenue"],
+        disabled: false,
+        onChange: () => {},
+      })
+    );
+    expect(html.match(/<input[^>]+list="([^"]+)"[^>]+value="dynamic_amount"/)?.[1]).toBeTruthy();
+    expect(html).toContain('<option value="revenue"></option>');
+    expect(html).toContain('placeholder="留空统计总行数"');
+    expect(html).toContain('value=""');
+  });
 });

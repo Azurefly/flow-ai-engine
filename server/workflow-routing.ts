@@ -120,7 +120,16 @@ export function selectRouterRoutes(
   roleKeysByUser: Map<number, string[]> = new Map()
 ) {
   const resolved = asRecord(resolveTemplates(config, context));
-  const normalized = normalizeReferenceRouterConfig(resolved);
+  const normalized = normalizeReferenceRouterConfig(resolved, {
+    inferCanvasDefault: true,
+  });
+  const ordinaryRules = normalized.rules.filter(rule => !rule.isDefault);
+  const fallback =
+    normalized.rules.find(rule => rule.isDefault && !rule.isImplicitDefault) ??
+    normalized.rules.find(rule => rule.isImplicitDefault) ?? {
+      handle: String(interpolate(normalized.defaultRoute, context)),
+      targetNodeId: "",
+    };
   const participants = Array.from(
     new Set(participantUserIds.filter(id => Number.isInteger(id) && id > 0))
   );
@@ -143,8 +152,6 @@ export function selectRouterRoutes(
   };
 
   if (participants.length) {
-    const ordinaryRules = normalized.rules.filter(rule => !rule.isDefault);
-    const defaultRule = normalized.rules.find(rule => rule.isDefault);
     for (const userId of participants) {
       const roles = Array.from(
         new Set(["default", ...(roleKeysByUser.get(userId) ?? [])])
@@ -157,21 +164,11 @@ export function selectRouterRoutes(
         if (!normalized.broadcast) break;
       }
       if (!matched) {
-        const fallback = defaultRule ?? {
-          handle: String(interpolate(normalized.defaultRoute, context)),
-          targetNodeId: "",
-        };
         addAssignment(fallback, userId);
       }
     }
   } else {
-    const matches = normalized.rules.filter(
-      rule => !rule.isDefault && routerRuleMatches(rule, context, ["default"])
-    );
-    const fallback = normalized.rules.find(rule => rule.isDefault) ?? {
-      handle: String(interpolate(normalized.defaultRoute, context)),
-      targetNodeId: "",
-    };
+    const matches = ordinaryRules.filter(rule => routerRuleMatches(rule, context, ["default"]));
     const selected = matches.length
       ? normalized.broadcast
         ? matches
