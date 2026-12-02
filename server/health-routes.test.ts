@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import express from "express";
+import { version as packageVersion } from "../package.json";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerHealthRoutes } from "./health-routes";
 import {
@@ -72,7 +73,7 @@ describe("public health route disclosure boundary", () => {
       withHealthServer(readinessResult(true), "/version")
     ).resolves.toEqual({
       status: 200,
-      body: { version: "1.0.0" },
+      body: { version: packageVersion },
     });
   });
 });

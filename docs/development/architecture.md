@@ -41,4 +41,4 @@ flowchart LR
 
 ## 平台运维面
 
-公共健康与就绪接口用于判断进程和部署状态。值为 `1.0.0` 的公共产品版本无法唯一识别提交，审计应配对镜像摘要与构建指纹。备份、迁移、镜像兼容及回退按部署文档执行。Windows 本机、Docker 中的服务名称和远程 Linux 回环是不同访问层。[部署说明](../deployment-linux-docker.md) · [数据库约束](database.md)
+公共健康与就绪接口用于判断进程和部署状态。`/version` 从 `package.json` 读取产品版本，审计具体提交时应配对镜像摘要与构建指纹。备份、迁移、镜像兼容及回退按部署文档执行。Windows 本机、Docker 中的服务名称和远程 Linux 回环是不同访问层。[部署说明](../deployment-linux-docker.md) · [数据库约束](database.md)

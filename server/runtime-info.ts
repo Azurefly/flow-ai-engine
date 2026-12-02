@@ -6,11 +6,12 @@ import { getRuntimeModels } from "./workflow-engine";
 import { getSharedPool } from "./db";
 import { assistantHistoryIndexes } from "./assistant-history-query";
 import { effectiveWorkerStatus } from "./worker-presence";
+import { version as packageVersion } from "../package.json";
 
 export const DATABASE_MIGRATION_VERSION = "0054_workflow_test_scenarios";
 export const DATABASE_MIGRATION_EPOCH = 1796109163173;
 export const DATABASE_REQUIRED_COLUMN_COUNT = 108;
-export const PUBLIC_APP_VERSION = "1.0.0";
+export const PUBLIC_APP_VERSION = packageVersion;
 
 export function getPublicReadiness(ready: boolean) {
   return { ready };

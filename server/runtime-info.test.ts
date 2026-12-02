@@ -131,9 +131,6 @@ describe("runtime identity and readiness contract", () => {
     expect(readiness).toEqual({ ready: true });
     expect(Object.keys(readiness)).toEqual(["ready"]);
     expect(getPublicVersion()).toEqual({ version: packageManifest.version });
-    expect(runtimeSource).toContain(
-      'export const PUBLIC_APP_VERSION = "1.0.0"'
-    );
   });
 
   it("separates liveness, readiness and version endpoints", () => {
