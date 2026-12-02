@@ -1,4 +1,5 @@
 import { readDurableRunLinks, redactHiddenChildReferences } from "./durable-subflow-runtime";
+import { readWorkflowDashboard, workflowDashboardInput } from "./workflow-dashboard";
 import { effectiveWorkerStatus } from "./worker-presence";
 import { getLlmServiceStatus } from "./llm-configuration";
 import { commitProjectImport, previewProjectImport, projectImportStatus, projectImportHistory } from "./project-import";
@@ -1642,6 +1643,9 @@ export const appRouter = router({
       })),
   }),
   workflow: router({
+    dashboard: protectedProcedure
+      .input(workflowDashboardInput)
+      .query(({ ctx, input }) => readWorkflowDashboard(ctx.user, input)),
     operationAccess: protectedProcedure.input(z.object({workflowId:z.string().min(8).max(64).optional(),projectId:z.string().min(8).max(64).optional()}).optional()).query(async({ctx,input})=>{
       const workflow=input?.workflowId ? await getWorkflow(input.workflowId,ctx.user) : null;
       if(input?.workflowId && !workflow) return {canView:false,canCreate:false,canCopy:false,canArchive:false,source:null};

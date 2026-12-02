@@ -1,3 +1,5 @@
+import type { DashboardScope } from "./workflow-dashboard";
+
 export type IdentityTab = "users" | "roles" | "audit";
 
 export type ConsoleSection = "flows" | "runs" | "warehouse" | "system";
@@ -13,6 +15,7 @@ export type ConsoleRoute =
       | { instance: WorkbenchRunTarget; taskId?: never }
     ))
   | { section: "runs"; view: "monitor"; workflowId: string; runId?: string }
+  | ({ section: "runs"; view: "dashboard" } & DashboardScope)
   | { section: "warehouse" }
   | { section: "system"; view: "config" | "organization" | "agents" }
   | { section: "system"; view: "identity"; identityTab?: IdentityTab };
@@ -53,6 +56,15 @@ export function parseConsoleRoute(hash: string): ConsoleRoute {
       return { section: "flows", view, workflowId };
   }
   if (parts[0] === "runs") {
+    if (parts[1] === "dashboard") {
+      if (parts.length === 2) return { section: "runs", view: "dashboard", scope: "mine" };
+      if (parts.length === 3 && parts[2] === "system")
+        return { section: "runs", view: "dashboard", scope: "system" };
+      if (parts.length === 4 && parts[2] === "project") {
+        const projectId = decodeRouteId(parts[3]);
+        if (projectId) return { section: "runs", view: "dashboard", scope: "project", projectId };
+      }
+    }
     if (parts[1] === "workbench" && parts[2] === "instance") {
       const runId = decodeRouteId(parts[3]);
       if (runId && parts.length === 4)
@@ -110,6 +122,11 @@ export function formatConsoleRoute(route: ConsoleRoute): string {
     return `#/flows/workflow/${encodeURIComponent(route.workflowId)}/${route.view}`;
   }
   if (route.section === "runs") {
+    if (route.view === "dashboard") {
+      const base = "#/runs/dashboard";
+      if (route.scope === "project") return `${base}/project/${encodeURIComponent(route.projectId)}`;
+      return route.scope === "system" ? `${base}/system` : base;
+    }
     if (route.view === "workbench") {
       if (route.instance) {
         const { runId, entryTaskId } = route.instance;

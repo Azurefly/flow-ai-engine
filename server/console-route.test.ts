@@ -20,6 +20,9 @@ describe("console hash routes", () => {
       instance: { runId: "run_12345678", entryTaskId: "task_123456" },
     },
     { section: "runs", view: "monitor", workflowId: "workflow_1234" },
+    { section: "runs", view: "dashboard", scope: "mine" },
+    { section: "runs", view: "dashboard", scope: "system" },
+    { section: "runs", view: "dashboard", scope: "project", projectId: "project_1234" },
     {
       section: "runs",
       view: "monitor",
@@ -61,6 +64,8 @@ describe("console hash routes", () => {
     "#/flows/workflow/workflow_1234/delete",
     "#/flows/workflow/bad%2Fid/editor",
     "#/runs/monitor/workflow_1234/bad%2Frun",
+    "#/runs/dashboard/project/bad%2Fid",
+    "#/runs/dashboard/system/extra",
     "#/runs/workbench/task/short",
     "#/runs/workbench/instance/short",
     "#/runs/workbench/instance/run_12345678/task/bad%2Ftask",

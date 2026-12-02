@@ -27,7 +27,7 @@
 
 ## 从页面定位到执行与验收
 
-[当前注册的 API](optimization/api-current.json)按模块列出 231 个过程和调用方式。接口变化后在仓库根目录运行 `node --import tsx scripts/index-project-api.mjs` 更新，加 `--check` 可检查生成物。审计对照使用上面的基线清单。
+[当前注册的 API](optimization/api-current.json)按模块列出 232 个过程和调用方式。接口变化后在仓库根目录运行 `node --import tsx scripts/index-project-api.mjs` 更新，加 `--check` 可检查生成物。审计对照使用上面的基线清单。
 
 在 [Home](../../client/src/pages/Home.tsx) 找页面装配，在 [console-route](../../shared/console-route.ts) 找可直达的路由，在 [routers](../../server/routers.ts) 找同名 tRPC 过程。表定义及索引集中在 [schema](../../drizzle/schema.ts)。下表的最后一列是适合修改后先跑的一条用例。
 
@@ -42,6 +42,7 @@
 | 状态与控制流、条件、并行、循环、子流程、LLM | [流程类型契约](../../shared/flow-profile-contract.ts) | [运行准入](../../server/workflow-run-readiness.ts)、[执行器](../../server/workflow-engine.ts)、[同步子流程诊断](../../server/subflow-diagnostics.ts) | [真实 HTTP 与节点日志](../../server/workflow-engine.integration.test.ts)、[流程治理](../../server/workflow-governance.integration.test.ts) |
 | 收件、会签、或签、移交、撤回、人员卡片 | [工作台](../../client/src/components/ProcessWorkbench.tsx)、[工作台实例页](../../client/src/components/ProcessWorkbenchRunPage.tsx) | `task`、[任务服务](../../server/p1-service.ts)、[人员状态](../../server/participant-state-runtime.ts) | [参与人全生命周期](../../server/participant-state.integration.test.ts)、[办理动作](../../server/p1-task.integration.test.ts)、[工作台实例桌面验收 FT016-c](../../tests/cases/02-模块功能用例/AiFlowGraph-模块功能用例.md#测试点-ft016) |
 | 实例、作业租约、断点恢复、告警、运行平均耗时 | [运行中心](../../client/src/components/RunCenter.tsx)、[独立实例页](../../client/src/components/RunInstancePage.tsx)、[右侧节点执行记录](../../client/src/components/RunExecutionCanvas.tsx) | `workflow.runDetail`、`workflow.runMetrics`、[Worker](../../server/workflow-worker.ts) | [Worker 崩溃恢复](../../server/workflow-worker.integration.test.ts)、[重复访问节点历史](../../server/workflow-node-history.integration.test.ts)、[实例画布桌面验收 FT016](../../tests/cases/02-模块功能用例/AiFlowGraph-模块功能用例.md#测试点-ft016) |
+| 单项目、个人项目汇总及管理员全系统大屏 | [运行大屏](../../client/src/components/WorkflowDashboard.tsx)，`#/runs/dashboard` | `workflow.dashboard`、[运行聚合](../../server/workflow-dashboard.ts) | [大屏权限与聚合](../../server/workflow-dashboard.integration.test.ts) |
 | 数据源、资产、函数、标签、项目插件、血缘 | [资源中心](../../client/src/components/DataResourceCenter.tsx)、[数据源能力](../../shared/data-source-capabilities.ts) | `data`、[数据服务](../../server/p2-service.ts)、[资源准入](../../server/dataflow-resource-readiness.ts) | [真实资源和数据流](../../server/p2-resource-dataflow.integration.test.ts) |
 | 数据运行、质量门槛、取消、原生及旧托管调度 | [调度表单](../../shared/dataflow-schedule-form.ts) | [调度](../../server/dataflow-schedule.ts)、[数据服务](../../server/p2-service.ts)。作业、实例、调度 revision 与时间桶分别持久化 | [调度回调去重](../../server/p2-schedule-callback.integration.test.ts)、[数据质量 HTTP 用例](../../scripts/dataflow-quality-acceptance.mjs) |
 | 项目服务端点、系统配置、模型服务和运行诊断 | [系统配置](../../client/src/components/SystemConfigShell.tsx) | [端点](../../server/service-endpoint-service.ts)、[模型配置](../../server/llm-configuration.ts)、[运行信息](../../server/runtime-info.ts) | [端点授权](../../server/service-endpoint-management.integration.test.ts)、[设置与工作域](../../server/p1-system-config.integration.test.ts) |

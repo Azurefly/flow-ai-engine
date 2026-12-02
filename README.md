@@ -2,7 +2,7 @@
 
 Flow AI Engine 是一个面向业务流程、自动化编排和数据处理的可视化平台。通过统一的流程画布、节点配置和运行工作台，连接人工审批、业务状态、系统调用与 AI 能力。
 
-完整系统可在电脑浏览器中使用。[控制台界面](#控制台界面) · [项目演示](#项目演示) · [GitHub 发布包](https://github.com/Azurefly/flow-ai-engine/releases/latest) · [部署说明](docs/deployment-linux-docker.md) · [发布验收报告](docs/development/optimization/PRODUCT-RELEASE.md)
+完整系统可在电脑浏览器中使用。[控制台界面](#控制台界面) · [运行大屏](#运行大屏) · [项目演示](#项目演示) · [GitHub 发布包](https://github.com/Azurefly/flow-ai-engine/releases/latest) · [部署说明](docs/deployment-linux-docker.md) · [发布验收报告](docs/development/optimization/PRODUCT-RELEASE.md)
 
 > **使用范围以现有非商业许可为准。** 商业开发、项目商业交付、收费服务，以及企业内部经营、生产或管理使用，均须事先获得著作权人的书面授权。二次开发、重新打包或更名后仍适用相同条款。[完整许可](LICENSE)
 
@@ -28,6 +28,23 @@ Flow AI Engine 是一个面向业务流程、自动化编排和数据处理的�
 从控制台右上角可切换明暗主题。下图在深色设计器中选中了「并行派发复核」，画布显示接收工单后分出的两条复核路径，右侧列出各自的路由规则和优先级。
 
 ![深色流程设计器的上下游视图，工单分别进入费用和服务复核，右侧显示两条分支规则](docs/images/workflow-editor.png)
+
+</details>
+
+### 运行大屏
+
+打开「已启动流程 → 运行大屏」，或在项目工作区点「项目运行大屏」。大屏汇总状态、控制和数据三类流程，展示发起量、处理进度、成功数、失败或阻塞数，以及运行趋势和项目运行量。可切换最近 24 小时、7 天或 30 天，页面打开期间每 30 秒刷新，也可手动刷新或进入全屏。
+
+普通用户可按授权项目单独查看，也可选择「我的可见项目」汇总。系统管理员还可选择「全系统」，纳入归档项目及未归属项目的运行记录。
+
+![浅色运行大屏，展示全系统的运行指标、趋势、状态和项目运行量](docs/images/workflow-dashboard-light.png)
+
+<details>
+<summary>查看深色全屏效果</summary>
+
+大屏跟随控制台的明暗主题。两张截图均使用联测合成数据。
+
+![深色全屏运行大屏，顶部保留范围、时段、刷新和退出全屏控件](docs/images/workflow-dashboard-dark-fullscreen.png)
 
 </details>
 

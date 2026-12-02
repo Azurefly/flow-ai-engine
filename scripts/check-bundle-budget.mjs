@@ -73,11 +73,13 @@ const maxChunkBytes = 450 * 1024;
 // The on-demand workflow scenario editor and review evidence bring the set to 1720.40 KiB.
 // Linked child-run evidence in the scenario report measures 1721.36 KiB raw.
 // Business-number configuration and exact lookup measure 1722.39 KiB raw.
-const maxTotalBytes = 1_723 * 1024;
+// Running dashboard loads on demand; measured app total is about 1731 KiB raw.
+const maxTotalBytes = 1_733 * 1024;
 // A separate on-demand conversion dialog moves 3.5 kB off the initial canvas path.
 // Workflow diagnostics, receiver selection and column suggestions measure 538.19 KiB.
 // With workflow scenario editing and review evidence the compressed set is 545.51 KiB.
-const maxTotalGzipBytes = 546 * 1024;
+// The dashboard brings the compressed app set to about 549 KiB.
+const maxTotalGzipBytes = 550 * 1024;
 // The assistant loads its Markdown parser only when a reply is displayed.
 const maxMarkdownBytes = 70 * 1024;
 const maxMarkdownGzipBytes = 28 * 1024;

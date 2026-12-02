@@ -164,6 +164,38 @@ async function requireDirectoryPermission(
   }
 }
 
+// Both project selectors use the effective direct and organization memberships.
+const projectMembership = `(
+  p.ownerUserId=?
+  OR EXISTS (
+    SELECT 1 FROM flow_project_member pm
+    WHERE pm.projectId=p.id AND pm.userId=? AND pm.revokedAt IS NULL
+      AND pm.effectiveFrom<=NOW() AND (pm.expiresAt IS NULL OR pm.expiresAt>NOW())
+  )
+  OR EXISTS (
+    SELECT 1 FROM flow_project_unit pu
+    JOIN organization_membership om ON om.unitId=pu.unitId
+    JOIN organization_unit ou ON ou.id=pu.unitId AND ou.status='active'
+    WHERE pu.projectId=p.id AND om.userId=?
+  )
+)`;
+
+export async function listDashboardProjects(user: ProjectUser, connection: mysql.PoolConnection) {
+  const [rows] = await connection.query<mysql.RowDataPacket[]>(
+    `SELECT p.id,p.name,p.status,${user.role === "admin" ? projectMembership : "TRUE"} AS isMember
+       FROM flow_project p
+       ${user.role === "admin" ? "" : "WHERE " + projectMembership}
+      ORDER BY p.status,p.name,p.id`,
+    [user.id, user.id, user.id]
+  );
+  return rows.map(row => ({
+    id: String(row.id),
+    name: String(row.name),
+    archived: row.status === "archived",
+    isMember: Boolean(row.isMember),
+  }));
+}
+
 export async function listProjects(user: ProjectUser) {
   await ensureProjectUnitTable();
   const [rows] = await db().query<mysql.RowDataPacket[]>(
@@ -171,19 +203,9 @@ export async function listProjects(user: ProjectUser) {
       ? `SELECT p.*,owner.username AS ownerUsername,owner.name AS ownerName,d.code AS domainCode,d.name AS domainName,(SELECT COUNT(*) FROM workflow w WHERE w.projectId=p.id AND w.archivedAt IS NULL) AS workflowCount
            FROM flow_project p LEFT JOIN users owner ON owner.id=p.ownerUserId LEFT JOIN work_domain d ON d.id=p.domainId
           WHERE p.status='active' ORDER BY p.updatedAt DESC`
-      : `SELECT DISTINCT p.*,owner.username AS ownerUsername,owner.name AS ownerName,d.code AS domainCode,d.name AS domainName,(SELECT COUNT(*) FROM workflow w WHERE w.projectId=p.id AND w.archivedAt IS NULL) AS workflowCount
+      : `SELECT p.*,owner.username AS ownerUsername,owner.name AS ownerName,d.code AS domainCode,d.name AS domainName,(SELECT COUNT(*) FROM workflow w WHERE w.projectId=p.id AND w.archivedAt IS NULL) AS workflowCount
            FROM flow_project p LEFT JOIN users owner ON owner.id=p.ownerUserId LEFT JOIN work_domain d ON d.id=p.domainId
-           LEFT JOIN flow_project_member pm ON pm.projectId=p.id AND pm.userId=? AND pm.revokedAt IS NULL AND pm.effectiveFrom<=NOW() AND (pm.expiresAt IS NULL OR pm.expiresAt>NOW())
-          WHERE p.status='active' AND (
-            p.ownerUserId=?
-            OR pm.id IS NOT NULL
-            OR EXISTS (
-              SELECT 1 FROM flow_project_unit pu
-              JOIN organization_membership om ON om.unitId=pu.unitId
-              JOIN organization_unit ou ON ou.id=pu.unitId AND ou.status='active'
-              WHERE pu.projectId=p.id AND om.userId=?
-            )
-          ) ORDER BY p.updatedAt DESC`,
+          WHERE p.status='active' AND ${projectMembership} ORDER BY p.updatedAt DESC`,
     user.role === "admin" ? [] : [user.id, user.id, user.id]
   );
   return rows;

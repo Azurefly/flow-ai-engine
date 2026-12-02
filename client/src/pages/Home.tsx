@@ -85,7 +85,7 @@ import WorkflowSubflowSnapshots from "@/components/WorkflowSubflowSnapshots";
 import WorkflowAccessNotice from "@/components/WorkflowAccessNotice";
 import { workflowReadFailureState, workflowViewState } from "@shared/workflow-view-access";
 import { useTheme } from "@/contexts/ThemeContext";
-import { Activity, ArchiveRestore, Check, CheckCircle2, ChevronDown, Clock3, Copy, Database, Download, FileJson, FolderKanban, FolderTree, Gauge, Loader2, Menu, MoreHorizontal, Play, Plus, Save, ShieldCheck, SlidersHorizontal, Table2, Upload, UsersRound, X } from "lucide-react";
+import { Activity, ArchiveRestore, Check, CheckCircle2, ChevronDown, Clock3, Copy, Database, Download, FileJson, FolderKanban, FolderTree, Gauge, Loader2, Menu, Monitor, MoreHorizontal, Play, Plus, Save, ShieldCheck, SlidersHorizontal, Table2, Upload, UsersRound, X } from "lucide-react";
 import {
   ChangeEvent,
   lazy,
@@ -118,6 +118,7 @@ const WorkflowDetailPage = lazy(() =>
   }))
 );
 const RunCenter = lazy(() => import("@/components/RunCenter"));
+const WorkflowDashboard = lazy(() => import("@/components/WorkflowDashboard"));
 const DataflowRunMonitor = lazy(() =>
   import("@/components/DataResourceCenter").then(module => ({
     default: module.DataflowRunMonitor,
@@ -499,7 +500,7 @@ function FlowConsole({
       ? (initialRoute.route.runId ?? null)
       : null
   );
-  const [runView, setRunView] = useState<"workbench" | "monitor">(
+  const [runView, setRunView] = useState<Extract<ConsoleRoute, { section: "runs" }>["view"]>(
     initialRoute.route.section === "runs"
       ? initialRoute.route.view
       : "workbench"
@@ -811,9 +812,9 @@ function FlowConsole({
       return;
     }
     if (route.section === "runs") {
-      if (route.view === "workbench") {
+      if (route.view !== "monitor") {
         setSection("runs");
-        setRunView("workbench");
+        setRunView(route.view);
         setSelectedRunId(null);
         canonicalize();
         return;
@@ -1395,6 +1396,17 @@ function FlowConsole({
           <Activity size={16} className="shrink-0" />
           <span>运行监控</span>
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={runView === "dashboard"}
+          tabIndex={runView === "dashboard" ? 0 : -1}
+          className={`aiflow-module-link w-full ${runView === "dashboard" ? "bg-accent font-semibold text-primary" : (mutedToneClass + " hover:bg-muted")}`}
+          onClick={() => navigateRoute({ section: "runs", view: "dashboard", scope: "mine" })}
+        >
+          <Monitor size={16} className="shrink-0" />
+          <span>运行大屏</span>
+        </button>
       </div>
       {runView === "monitor" && (
         <Button
@@ -1414,7 +1426,7 @@ function FlowConsole({
   const assistantTaskId = workbenchRoute?.taskId ?? (workbenchRoute ? assistantTask?.id : undefined);
   const assistantPage: AssistantPage = {
     surface: workbenchRoute ? "workbench"
-      : assistantRoute.section === "runs" ? "monitor"
+      : assistantRoute.section === "runs" && assistantRoute.view === "monitor" ? "monitor"
       : assistantRoute.section === "flows" && assistantRoute.view === "editor" ? "editor"
       : routeWorkflowId ? "workflow" : routeProjectId ? "project" : "home",
     workflowName: canViewWorkflow && routeWorkflowId ? selectedWorkflow?.name : undefined,
@@ -1725,7 +1737,8 @@ function FlowConsole({
             flowView === "workspace" &&
             selectedProject && (
                 <ProjectWorkspace
-                  contextNavigation={(<Popover
+                  contextNavigation={<>
+                    <Popover
                       open={projectPickerOpen}
                       onOpenChange={setProjectPickerOpen}
                     >
@@ -1809,7 +1822,13 @@ function FlowConsole({
                           {projects.data?.hasMore && <p className={"border-t p-3 text-sm " + mutedToneClass}>显示前 50 个匹配项目；输入名称或代号以缩小范围。</p>}
                         </Command>
                       </PopoverContent>
-                    </Popover>)}
+                    </Popover>
+                    <Button type="button" variant="outline" size="sm" className="mt-2 w-full justify-start lg:mt-0 lg:w-auto lg:shrink-0"
+                      onClick={() => navigateRoute({ section: "runs", view: "dashboard", scope: "project", projectId: selectedProject.id })}>
+                      <Monitor size={16} aria-hidden="true" />
+                      项目运行大屏
+                    </Button>
+                  </>}
                   onCreateWorkflow={project=>openWorkflowOperation({kind:"project",projectId:project.id,projectName:project.name})}
                   project={selectedProject}
                   onBack={() =>
@@ -2079,6 +2098,21 @@ function FlowConsole({
                   onBackFromRun={closeWorkbenchRun}
                   onAskAssistant={taskId => setAssistantTask({ id: taskId, token: Date.now() })}
                 />
+              ) : runView === "dashboard" ? (
+                <div data-runs-monitor-workspace className="aiflow-page-frame bg-background">
+                  <div className="aiflow-page-content aiflow-split-layout grid items-start gap-4">
+                    <aside className="self-start rounded-lg border border-border bg-card p-2 lg:sticky lg:top-[calc(var(--workspace-header-height,64px)+16px)]">
+                      {runNavigation}
+                    </aside>
+                    {requestedRoute.route.section === "runs" && requestedRoute.route.view === "dashboard" && (
+                      <WorkflowDashboard
+                        key={user.id}
+                        scope={requestedRoute.route}
+                        onScopeChange={scope => navigateRoute({ section: "runs", view: "dashboard", ...scope })}
+                      />
+                    )}
+                  </div>
+                </div>
               ) : (
                 <div
                   data-runs-monitor-workspace

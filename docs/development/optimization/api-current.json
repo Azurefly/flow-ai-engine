@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 231,
+  "count": 232,
   "namespaces": {
     "assistant": {
       "source": "server/assistant-router.ts",
@@ -805,6 +805,10 @@
         },
         {
           "name": "workflow.customRoles",
+          "method": "query"
+        },
+        {
+          "name": "workflow.dashboard",
           "method": "query"
         },
         {
