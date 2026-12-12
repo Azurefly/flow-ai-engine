@@ -7,6 +7,7 @@ import {
 } from "./workflow-engine";
 import {
   drainWorkflowJobs,
+  reconcileTerminalWorkflowJobs,
   runWorkflowWorkerOnce,
   stopWorkflowWorker,
 } from "./workflow-worker";
@@ -358,6 +359,39 @@ describe("durable workflow worker", () => {
       expect(Number(milestones[0].count)).toBe(1);
     },
     30_000
+  );
+
+  runIntegration(
+    "leaves a live peer's terminal receipt alone and recovers it after lease expiry",
+    async () => {
+      const { runId, jobId } = await submitWorkflowRun({
+        workflowId,
+        triggeredBy: { id: userId!, role: "admin" },
+        workflowInput: { value: 17 },
+        idempotencyKey: randomUUID(),
+      });
+      await pool!.query(
+        "UPDATE workflow_run_job SET status='leased',workerId='peer',leaseToken='peer-lease',leaseExpiresAt=NOW()+INTERVAL 1 MINUTE WHERE id=?",
+        [jobId]
+      );
+      await pool!.query(
+        "UPDATE workflow_run SET status='success',finalOutputJson=JSON_OBJECT('value',17) WHERE id=?",
+        [runId]
+      );
+      const receipt = async () => {
+        const [[row]] = await pool!.query<mysql.RowDataPacket[]>(
+          "SELECT status,leaseToken,resultJson FROM workflow_run_job WHERE id=?", [jobId]
+        );
+        return row;
+      };
+      await reconcileTerminalWorkflowJobs();
+      expect(await receipt()).toMatchObject({ status: "leased", leaseToken: "peer-lease", resultJson: null });
+      await pool!.query(
+        "UPDATE workflow_run_job SET leaseExpiresAt=NOW()-INTERVAL 1 SECOND WHERE id=?", [jobId]
+      );
+      await reconcileTerminalWorkflowJobs();
+      expect(await receipt()).toMatchObject({ status: "completed", leaseToken: null, resultJson: { value: 17 } });
+    }
   );
 
   runIntegration(

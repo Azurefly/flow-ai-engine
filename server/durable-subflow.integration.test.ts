@@ -218,7 +218,9 @@ describe("published durable child workflow", () => {
   }, 30_000);
 
   it("keeps the published child version across a newer publication, a post-commit worker crash and duplicate settlement", async () => {
-    const parent = await publish("crash-parent", parentGraph());
+    const graph = parentGraph();
+    graph.nodes[0].config.businessKeyInput = "receipt";
+    const parent = await publish("crash-parent", graph);
     const submission = await submitWorkflowRun({
       workflowId: parent.id,
       triggeredBy: actor,
@@ -235,7 +237,9 @@ describe("published durable child workflow", () => {
     }
     const [link] = await links(submission.runId);
     expect((await getWorkflowRun(submission.runId))?.status).toBe("waiting");
-    expect((await getWorkflowRun(link.childRunId))?.status).toBe("queued");
+    expect(await getWorkflowRun(link.childRunId)).toMatchObject({
+      status: "queued", businessKey: null,
+    });
     expect(
       (
         await facts("SELECT status FROM workflow_run_job WHERE runId=?", [
@@ -295,6 +299,7 @@ describe("published durable child workflow", () => {
     const replay = await submitWorkflowRun({
       workflowId: parent.id,
       triggeredBy: actor,
+      workflowInput: { receipt: "重放" },
     });
     await drainWorkflowJobs(10);
     const [old] = await links(replay.runId);
@@ -302,6 +307,98 @@ describe("published durable child workflow", () => {
     await controlWorkflowRun({ runId: replay.runId, action: "cancel" });
     expect((await getWorkflowRun(old.childRunId))?.status).toBe("cancelled");
   }, 60_000);
+
+  it("indexes each child attempt by its published input mapping, independently of the parent key", async () => {
+    const definition = childGraph("keyed");
+    definition.nodes[0].config.businessKeyInput = "receipt";
+    const child = await publish("keyed-child", definition);
+    const graph = parentGraph({
+      subflowId: child.id,
+      input: { receipt: "{{input.ticket}}" },
+      failurePolicy: "retry_once",
+    });
+    graph.nodes[0].config.businessKeyInput = "order";
+    const parent = await publish("keyed-parent", graph);
+    const draft = await updateWorkflow(child.id, actor, {
+      unpublish: true,
+      expectedDefinitionVersion: Number(child.definitionVersion),
+    });
+    const revised = await updateWorkflow(child.id, actor, {
+      definition: childGraph("no-key"),
+      expectedDefinitionVersion: Number(draft!.definitionVersion),
+    });
+    await updateWorkflow(child.id, actor, {
+      publish: true,
+      expectedDefinitionVersion: Number(revised!.definitionVersion),
+    });
+    const api = caller(actor);
+    const { runId } = await api.workflow.run({
+      workflowId: parent.id,
+      input: { order: "P-55", ticket: " 00123 " },
+      idempotencyKey: randomUUID(),
+    });
+    await drainWorkflowJobs(10);
+    const [first] = await links(runId);
+    await markWorkflowRunFailed(first.childRunId, Error("受控重试"));
+    await drainWorkflowJobs(10);
+    const attempts = await links(runId);
+    expect(attempts).toHaveLength(2);
+    await approve(attempts[1].childRunId);
+    await drainWorkflowJobs(10);
+    expect(await getWorkflowRun(runId)).toMatchObject({
+      status: "success", businessKey: "P-55",
+    });
+    const ids = new Set(attempts.map(link => link.childRunId));
+    const history = await api.workflow.runHistoryPage({ workflowId: child.id, businessKey: "00123" });
+    expect(new Set(history.items.map(item => item.id))).toEqual(ids);
+    expect(history.items.map(item => item.status).sort()).toEqual(["failed", "success"]);
+    const initiated = await api.task.instancePage({ view: "initiated", businessKey: "00123" });
+    expect(new Set(initiated.items.map(item => item.id))).toEqual(ids);
+    expect((await api.workflow.runHistoryPage({ workflowId: child.id, businessKey: "123" })).items).toEqual([]);
+    await expect(caller(viewer).workflow.runHistoryPage({ workflowId: child.id, businessKey: "00123" }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+  }, 30_000);
+
+  it("rolls back the parent wait without creating a child for an invalid mapped business key", async () => {
+    const definition = childGraph("invalid-key");
+    definition.nodes[0].config.businessKeyInput = "receipt";
+    const child = await publish("invalid-key-child", definition);
+    const parent = await publish("invalid-key-parent", parentGraph({ subflowId: child.id }));
+    const { runId } = await submitWorkflowRun({
+      workflowId: parent.id,
+      triggeredBy: actor,
+      workflowInput: { receipt: 123 },
+    });
+    for (let i = 0; i < 3; i++) {
+      await pool().query(
+        "UPDATE workflow_run_job SET availableAt=NOW() WHERE runId=? AND status='queued'",
+        [runId]
+      );
+      await drainWorkflowJobs(2);
+    }
+    expect(await getWorkflowRun(runId)).toMatchObject({
+      status: "failed", errorJson: { message: expect.stringContaining("文本业务编号") },
+    });
+    expect(await links(runId)).toEqual([]);
+    expect(await facts("SELECT id FROM workflow_run WHERE workflowId=?", [child.id])).toEqual([]);
+    expect(await facts("SELECT id FROM workflow_wait_subscription WHERE runId=?", [runId])).toEqual([]);
+  }, 30_000);
+
+  it("settles a legacy failed child with an invalid key instead of indefinitely retrying the same input", async () => {
+    const definition = childGraph("legacy-key");
+    definition.nodes[0].config.businessKeyInput = "receipt";
+    const child = await publish("legacy-key-child", definition);
+    const { runId, link } = await waiting({ subflowId: child.id, failurePolicy: "retry_once" });
+    // Older workers accepted a non-text key and stored no businessKey.
+    await pool().query(
+      "UPDATE workflow_run SET inputJson=?,businessKey=NULL WHERE id=?",
+      [JSON.stringify({ receipt: 123 }), link.childRunId]
+    );
+    await markWorkflowRunFailed(link.childRunId, Error("旧版子实例失败"));
+    await drainWorkflowJobs(10);
+    expect(await getWorkflowRun(runId)).toMatchObject({ status: "failed", endReason: "child_failed" });
+    expect(await links(runId)).toMatchObject([{ state: "failed", childRunId: link.childRunId }]);
+  }, 30_000);
 
   it("checks each side independently and strips the hidden binding from parent run projections", async () => {
     const { parentId, runId, link } = await waiting();

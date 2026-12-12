@@ -60,8 +60,9 @@ export async function startStandaloneWorker() {
     clearInterval(daily);
     clearInterval(pulse);
     probe.close();
-    await Promise.all([pending, cleanup]);
-    await Promise.all([stopWorkflowWorker(), stopAssistantWorker()]);
+    // Stop claiming immediately. The process supervisor sets the shutdown
+    // deadline, so keep the shared pool available to every in-flight receipt.
+    await Promise.all([pending, cleanup, stopWorkflowWorker(Infinity), stopAssistantWorker()]);
     await pool.execute("DELETE FROM worker_heartbeat WHERE id=?", [id]);
   };
 }

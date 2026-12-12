@@ -92,7 +92,7 @@ async function startServer() {
     closeAssistantStreams();
     server.close(async () => {
       try {
-        await Promise.all([stopWorkflowWorker(), stopAssistantWorker()]);
+        await Promise.all([stopWorkflowWorker(Infinity), stopAssistantWorker()]);
         await closeSharedPool();
       } catch (err) {
         console.error("[Shutdown] Error during graceful shutdown:", err);
@@ -106,7 +106,12 @@ async function startServer() {
 if (process.argv.includes("--worker")) {
   validateEnv();
   startStandaloneWorker().then(stop => {
-    const shutdown = () => { void stop().finally(closeSharedPool); };
+    const shutdown = () => {
+      void stop().then(closeSharedPool).catch(error => {
+        process.exitCode = 1;
+        console.error("[Shutdown] Error stopping worker:", error);
+      });
+    };
     process.once("SIGTERM", shutdown);
     process.once("SIGINT", shutdown);
   }).catch(error => { console.error(error); process.exit(1); });

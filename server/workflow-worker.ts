@@ -54,19 +54,21 @@ const configuredConcurrency = Number(
 const workerConcurrency = Number.isInteger(configuredConcurrency)
   ? Math.min(8, Math.max(1, configuredConcurrency))
   : 4;
-let pool: mysql.Pool | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
-let processing = false;
+let manualWorkflow = false;
+let workflowDispatching = false;
+let workflowWakePending = false;
+const activeWorkflowLeases = new Set<string>();
+let outboxProcessing = false;
 let dataflowProcessing = false;
+let activeDataflows = 0;
 let sourceTestProcessing = false;
 let stopping = false;
-let lastWorkflowJobClaimed = false;
 let lastMaintenanceAt = 0;
 
 const state = {
   workerId,
   started: false,
-  processing: false,
   lastPollAt: null as string | null,
   lastSuccessAt: null as string | null,
   lastError: null as string | null,
@@ -91,7 +93,7 @@ export function injectWorkflowWorkerFault(point: WorkflowWorkerFaultPoint) {
 }
 
 function db() {
-  return pool ?? getSharedPool();
+  return getSharedPool();
 }
 
 function parseJson<T>(value: unknown, fallback: T): T {
@@ -117,44 +119,42 @@ export function getWorkflowWorkerStatus() {
     ...state,
     processing: anyChannelProcessing(),
     channels: {
-      workflow: processing,
-      dataflow: dataflowProcessing,
+      workflow: workflowBusy(),
+      dataflow: dataflowProcessing || activeDataflows > 0,
       sourceTest: sourceTestProcessing,
     },
     concurrency: { workflow: workerConcurrency, dataflow: workerConcurrency, sourceTest: 1 },
   };
 }
 
+function workflowBusy() {
+  return manualWorkflow || workflowDispatching || outboxProcessing || activeWorkflowLeases.size > 0;
+}
+
 function anyChannelProcessing() {
-  return processing || dataflowProcessing || sourceTestProcessing;
+  return workflowBusy() || dataflowProcessing || activeDataflows > 0 || sourceTestProcessing;
 }
 
-// Independent bounded channels: a slow data connector must not hold the
-// state/control dispatcher or the source-test queue behind its await.
+// A manual poll remains exclusive. Background polls reserve one slot each,
+// including while the database claim is in flight.
 export async function runDataflowWorkerOnce() {
-  return runDataflowWorkerBatch(1);
-}
-
-async function runWorkerBatch(
-  poll: (index: number) => Promise<boolean>,
-  concurrency: number
-) {
-  // Wait for every lease holder before releasing a channel, including on failure.
-  const results = await Promise.allSettled(
-    Array.from({ length: concurrency }, (_, index) => poll(index))
-  );
-  const failure = results.find(result => result.status === "rejected");
-  if (failure?.status === "rejected") throw failure.reason;
-  return results.some(result => result.status === "fulfilled" && result.value);
-}
-
-async function runDataflowWorkerBatch(concurrency: number) {
-  if (dataflowProcessing) return false;
+  if (dataflowProcessing || activeDataflows > 0) return false;
   dataflowProcessing = true;
   try {
-    return await runWorkerBatch(() => runDataflowJobOnce(), concurrency);
+    return await runDataflowJobOnce();
   } finally {
     dataflowProcessing = false;
+  }
+}
+
+async function runDataflowSlot() {
+  if (dataflowProcessing) return false;
+  if (activeDataflows >= workerConcurrency) return false;
+  activeDataflows++;
+  try {
+    return await runDataflowJobOnce();
+  } finally {
+    activeDataflows--;
   }
 }
 
@@ -448,20 +448,28 @@ export async function reconcileExhaustedWorkflowJobs() {
 export async function reconcileTerminalWorkflowJobs() {
   // Terminal runs cannot be reopened. Read them without locks, then update each
   // job by primary key so this sweep never holds a job lock while requesting its run.
+  // A peer may still be writing its receipt. Recheck eligibility and the same
+  // lease at write time in case it was renewed after the scan.
+  const recoverable = `(j.status='queued' OR (j.status='leased' AND
+    (j.workerId=? OR j.leaseToken IS NULL OR j.leaseExpiresAt IS NULL OR j.leaseExpiresAt<NOW())))`;
   const [terminalJobs] = await db().query<mysql.RowDataPacket[]>(
-    `SELECT j.id,r.status AS runStatus,CAST(r.finalOutputJson AS CHAR) AS finalOutput,CAST(r.errorJson AS CHAR) AS failure
+    `SELECT j.id,j.leaseToken,r.status AS runStatus,CAST(r.finalOutputJson AS CHAR) AS finalOutput,CAST(r.errorJson AS CHAR) AS failure
        FROM workflow_run_job j JOIN workflow_run r ON r.id=j.runId
-      WHERE j.status IN ('queued','leased') AND r.status IN ('success','failed','cancelled','terminated')
-      ORDER BY j.id LIMIT 100`
+      WHERE ${recoverable} AND r.status IN ('success','failed','cancelled','terminated')
+      ORDER BY j.id LIMIT 100`,
+    [workerId]
   );
   let reconciled = 0;
   for (const job of terminalJobs) {
+    // The run commits before completeJob writes its receipt. A concurrent
+    // maintenance pass must leave that receipt to the local lease holder.
+    if (activeWorkflowLeases.has(job.leaseToken)) continue;
     const status = job.runStatus === "success" ? "completed" : job.runStatus === "failed" ? "failed" : "cancelled";
     const [result] = await db().query<mysql.ResultSetHeader>(
-      `UPDATE workflow_run_job SET status=?,resultJson=IF(?='completed',?,resultJson),
+      `UPDATE workflow_run_job j SET status=?,resultJson=IF(?='completed',?,resultJson),
           lastErrorJson=IF(?='failed',?,lastErrorJson),leaseToken=NULL,leaseExpiresAt=NULL,finishedAt=COALESCE(finishedAt,NOW())
-        WHERE id=? AND status IN ('queued','leased')`,
-      [status, status, job.finalOutput, status, job.failure, job.id]
+        WHERE j.id=? AND j.leaseToken <=> ? AND ${recoverable}`,
+      [status, status, job.finalOutput, status, job.failure, job.id, job.leaseToken, workerId]
     );
     reconciled += result.affectedRows;
   }
@@ -574,71 +582,48 @@ export async function processClaimedWorkflowJob(job: ClaimedJob) {
   }
 }
 
-export async function runWorkflowWorkerOnce() {
-  return runWorkflowWorkerBatch(1);
+async function maintainWorkflowQueue() {
+  const waits = await reconcileDueWorkflowWaits();
+  const schedules = await reconcileDueWorkflowTaskSchedules();
+  await reconcileWorkflowContinuations();
+  const exhausted = await reconcileExhaustedWorkflowJobs();
+  const terminal = await reconcileTerminalWorkflowJobs();
+  const dataflows = await queueDueNativeDataflowsOnce();
+  lastMaintenanceAt = Date.now();
+  return waits > 0 || schedules > 0 || exhausted > 0 || terminal > 0 || dataflows > 0;
 }
 
-async function runWorkflowWorkerBatch(concurrency: number, background = false) {
-  if (processing) return false;
-  processing = true;
-  state.processing = true;
+// Manual callers wait for exactly one pass, including its job and any errors.
+async function pollSingleWorkflow() {
+  if (workflowBusy()) return { claimed: false, processed: false };
+  manualWorkflow = true;
   state.lastPollAt = new Date().toISOString();
-  lastWorkflowJobClaimed = false;
   try {
-    const outboxProcessed = await dispatchWorkflowOutboxOnce();
-    let waitsTriggered = 0, taskSchedulesFired = 0, exhaustedJobsReconciled = 0;
-    let terminalJobsReconciled = 0, dataflowSchedulesQueued = 0;
-    // Draining a queue immediately must not rescan every historical run and timer
-    // for each batch. Maintenance keeps its original polling cadence.
-    if (!background || Date.now() - lastMaintenanceAt >= pollIntervalMs) {
-      waitsTriggered = await reconcileDueWorkflowWaits();
-      taskSchedulesFired = await reconcileDueWorkflowTaskSchedules();
-      await reconcileWorkflowContinuations();
-      exhaustedJobsReconciled = await reconcileExhaustedWorkflowJobs();
-      terminalJobsReconciled = await reconcileTerminalWorkflowJobs();
-      dataflowSchedulesQueued = await queueDueNativeDataflowsOnce();
-      lastMaintenanceAt = Date.now();
-    }
-    const jobs: ClaimedJob[] = [];
-    // Claims lock both the job and run. Claim in order before executing the batch
-    // so competing range scans cannot deadlock with each other's lease updates.
-    let jobsProcessed = false;
-    try {
-      for (let index = 0; index < concurrency; index += 1) {
-        const job = await claimNextJob();
-        if (!job) break;
-        jobs.push(job);
-        lastWorkflowJobClaimed = true;
-      }
-    } finally {
-      jobsProcessed = await runWorkerBatch(async index => {
-        await processClaimedWorkflowJob(jobs[index]);
-        return true;
-      }, jobs.length);
-    }
-    return (
-      jobsProcessed ||
-      outboxProcessed ||
-      waitsTriggered > 0 ||
-      taskSchedulesFired > 0 ||
-      dataflowSchedulesQueued > 0 ||
-      terminalJobsReconciled > 0 ||
-      exhaustedJobsReconciled > 0
-    );
+    const outbox = await dispatchWorkflowOutboxOnce();
+    const maintained = await maintainWorkflowQueue();
+    const job = await claimNextJob();
+    if (job) await processClaimedWorkflowJob(job);
+    return { claimed: !!job, processed: !!job || outbox || maintained };
   } finally {
-    processing = false;
-    state.processing = false;
+    manualWorkflow = false;
   }
+}
+
+export async function runWorkflowWorkerOnce() {
+  return (await pollSingleWorkflow()).processed;
 }
 
 export async function drainWorkflowJobs(maxJobs = 100) {
   let processed = 0;
   while (processed < maxJobs) {
-    await runWorkflowWorkerOnce();
-    if (!lastWorkflowJobClaimed) break;
+    if (!(await pollSingleWorkflow()).claimed) break;
     processed += 1;
   }
   return processed;
+}
+
+function recordChannelError(name: string, error: unknown) {
+  state.lastError = `${name}: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 function pollWorkerChannel(name: string, poll: () => Promise<boolean>) {
@@ -650,30 +635,90 @@ function pollWorkerChannel(name: string, poll: () => Promise<boolean>) {
         setImmediate(() => pollWorkerChannel(name, poll)).unref();
       }
     })
-    .catch(error => {
-      state.lastError = `${name}: ${error instanceof Error ? error.message : String(error)}`;
+    .catch(error => recordChannelError(name, error));
+}
+
+// An external notification can take much longer than a claim. Keep a single
+// outbox consumer while allowing unrelated workflow jobs to start.
+async function pollOutbox() {
+  if (manualWorkflow || outboxProcessing) return false;
+  outboxProcessing = true;
+  try {
+    const delivered = await dispatchWorkflowOutboxOnce();
+    if (delivered && state.started) requestWorkflowDispatch();
+    return delivered;
+  } finally {
+    outboxProcessing = false;
+  }
+}
+
+async function runWorkflowSlot(job: ClaimedJob) {
+  activeWorkflowLeases.add(job.leaseToken);
+  try {
+    await processClaimedWorkflowJob(job);
+  } catch (error) {
+    recordChannelError("workflow", error);
+  } finally {
+    activeWorkflowLeases.delete(job.leaseToken);
+    if (state.started && !stopping) {
+      requestWorkflowDispatch();
+      pollWorkerChannel("outbox", pollOutbox);
+    }
+  }
+}
+
+async function fillWorkflowSlots() {
+  state.lastPollAt = new Date().toISOString();
+  if (Date.now() - lastMaintenanceAt >= pollIntervalMs) await maintainWorkflowQueue();
+
+  // Only this dispatcher claims workflow leases. Each transaction commits
+  // before the next claim, but execution does not hold the dispatcher.
+  const available = workerConcurrency - activeWorkflowLeases.size;
+  for (let index = 0; index < available && !stopping; index++) {
+    const job = await claimNextJob();
+    if (!job) break;
+    // Even if shutdown began during the claim, finish the acquired lease.
+    void runWorkflowSlot(job);
+  }
+}
+
+function requestWorkflowDispatch() {
+  if (stopping || manualWorkflow) return;
+  if (workflowDispatching) {
+    // A slot may have freed up while a claim was awaiting MySQL.
+    workflowWakePending = true;
+    return;
+  }
+  workflowDispatching = true;
+  void fillWorkflowSlots()
+    .catch(error => recordChannelError("workflow", error))
+    .finally(() => {
+      workflowDispatching = false;
+      if (workflowWakePending) {
+        workflowWakePending = false;
+        setImmediate(requestWorkflowDispatch).unref();
+      }
     });
 }
 
+function canRunWorker() {
+  return process.env.FLOW_PROCESS_ROLE !== "web" && process.env.WORKFLOW_WORKER_ENABLED !== "false";
+}
+
 export function wakeWorkflowWorker() {
-  if (stopping || process.env.WORKFLOW_WORKER_ENABLED === "false") return;
+  if (stopping || !canRunWorker()) return;
   queueMicrotask(() => {
     if (stopping) return;
-    for (const [name, poll] of [
-      ["workflow", () => runWorkflowWorkerBatch(workerConcurrency, true)],
-      ["dataflow", () => runDataflowWorkerBatch(workerConcurrency)],
-      ["sourceTest", runSourceTestWorkerOnce],
-    ] as const) pollWorkerChannel(name, poll);
+    requestWorkflowDispatch();
+    pollWorkerChannel("outbox", pollOutbox);
+    const available = workerConcurrency - activeDataflows;
+    for (let i = 0; i < available; i++) pollWorkerChannel("dataflow", runDataflowSlot);
+    pollWorkerChannel("sourceTest", runSourceTestWorkerOnce);
   });
 }
 
 export function startWorkflowWorker() {
-  if (
-    state.started ||
-    process.env.WORKFLOW_WORKER_ENABLED === "false" ||
-    !process.env.DATABASE_URL
-  )
-    return;
+  if (state.started || !canRunWorker() || !process.env.DATABASE_URL) return;
   stopping = false;
   state.started = true;
   timer = setInterval(() => wakeWorkflowWorker(), pollIntervalMs);
@@ -694,11 +739,6 @@ export async function stopWorkflowWorker(timeoutMs = 5000) {
 
   if (anyChannelProcessing())
     throw new Error("后台作业仍在执行，停止等待超时；数据库连接保持开启。");
-
-  if (pool) {
-    await pool.end();
-    pool = undefined;
-  }
 }
 
 export async function submitWorkflowRun(input: Parameters<typeof persistWorkflowRun>[0]) {

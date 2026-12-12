@@ -6,6 +6,7 @@ import {
   isDurableSubflow,
   maxDurableCallSites,
 } from "../shared/durable-subflow";
+import { resolveWorkflowBusinessKey } from "../shared/workflow-business-key";
 import { getWorkflowAccess } from "./iam-service";
 import { getSharedPool } from "./db";
 import { loadPublishedChild } from "./durable-subflow-binding";
@@ -89,6 +90,19 @@ export async function startDurableChild(
   if (Number(parent.activeCalls) >= maxDurableCallSites)
     throw new Error("单个父实例同时等待的子调用已达八个。");
   const options = childCallOptions(input.node.config);
+  const start = child.plan.definition.nodes.find(node => node.type === "start");
+  let businessKey: string | null;
+  try {
+    businessKey = resolveWorkflowBusinessKey(start?.config.businessKeyInput, input.mappedInput);
+  } catch (error) {
+    // A legacy child may have been admitted with invalid input. Retrying the
+    // same mapping cannot fix it, so let settleChild apply the failure policy.
+    throw new WorkflowCompileError([{
+      code: "WF_DURABLE_SUBFLOW_INPUT",
+      message: `子流程入参无效。${error instanceof Error ? error.message : "请检查业务编号。"}`,
+      location: { kind: "node", nodeId: input.node.id, field: "config.input" },
+    }]);
+  }
   const runId = randomUUID(),
     linkId = randomUUID();
   const checkpoint = prepare(
@@ -99,13 +113,14 @@ export async function startDurableChild(
     input.requestId
   );
   await connection.query(
-    "INSERT INTO workflow_run (id,workflowId,ownerUserId,triggeredByUserId,flowType,triggerType,status,definitionSnapshotJson,inputJson,contextJson,authorizationSnapshotJson,executionPlanJson,executionPlanHash,executionSource,definitionVersion,requestId) VALUES (?,?,?,?,?,'api','queued',?,?,?,?,?,?,'published_plan',?,?)",
+    "INSERT INTO workflow_run (id,workflowId,ownerUserId,triggeredByUserId,flowType,triggerType,status,businessKey,definitionSnapshotJson,inputJson,contextJson,authorizationSnapshotJson,executionPlanJson,executionPlanHash,executionSource,definitionVersion,requestId) VALUES (?,?,?,?,?,'api','queued',?,?,?,?,?,?,?,'published_plan',?,?)",
     [
       runId,
       child.id,
       child.ownerUserId,
       input.actorId,
       child.flowType,
+      businessKey,
       JSON.stringify(child.plan.definition),
       JSON.stringify(input.mappedInput),
       JSON.stringify(checkpoint.context),
